@@ -5,8 +5,8 @@
 | 0 | Read Tessera; `docs/DESIGN.md`; fonts; skeleton | done |
 | 1 | Core: field, RNG, sweep and flood, chording, marks, win and lose, 3BV | done |
 | 2 | Solver, no-guess generator, `docs/GENERATION.md` | done |
-| 3 | Desktop playable: rendering, layout, mouse and keyboard, screens | next |
-| 4 | Touch input and the phone layout | |
+| 3 | Desktop playable: rendering, layout, mouse and keyboard, screens | done |
+| 4 | Touch input and the phone layout | next |
 | 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | |
 | 6 | Android build, haptics, `linux/install.sh`, README | |
 
@@ -19,6 +19,11 @@
   mines on small boards, against a plain whole-board version of itself, and by a bot that wins
   whole games through the game's own moves seeing only open numbers. Expert boards take under a
   millisecond to make (release build), and the packed fallback was never used in 9,500 boards.
+- **Phase 3.** 99 tests. Playable with mouse and keyboard: title, custom board, pause, results,
+  zoom and pan. Checked by screenshots (`MINES_SCREENSHOT`) in both layouts and by driving the
+  window with real clicks and keys under Xvfb (xdotool): sweep, mark, chord, keyboard cursor,
+  wheel zoom, drag, pause, lose, results. No sound, motion, saves or themes yet (phase 5); the
+  only theme is First Light.
 - **Tooling.** This machine has no display, so screenshots are taken under Xvfb in a throwaway
   Docker image (`mines-xvfb`, not part of the repo). The Android image is `mines-apk`, built from
   `android/Dockerfile`.

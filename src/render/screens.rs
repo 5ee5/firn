@@ -1,0 +1,502 @@
+//! The counters round the lake, and the cards laid over it: the title, a custom board, the
+//! pause screen and the results.
+
+use macroquad::prelude::*;
+
+use super::lake::snow_pad;
+use super::{
+    bank, format_time, format_time_exact, pal, slab, sprig, Face, Renderer, Type, View, Weight,
+};
+use crate::core::daily::format_day;
+use crate::core::{score, Difficulty, Game, Spec};
+use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
+use crate::theme::alpha;
+
+/// Seconds after the end before the results card comes in: time to see what happened.
+pub const RESULTS_DELAY: f32 = 1.4;
+
+/// The name, in cells: each letter five rows high, swept out of the snow.
+const NAME: [&str; 5] = [
+    "### ### ##  #  #",
+    "#    #  # # ## #",
+    "##   #  ##  # ##",
+    "#    #  # # #  #",
+    "#   ### # # #  #",
+];
+
+/// `9 × 9, 10 mines`.
+fn describe(spec: Spec) -> String {
+    format!("{} × {}, {} mines", spec.width, spec.height, spec.mines)
+}
+
+impl Renderer {
+    /// A card over the lake: bare ice in a bank of snow.
+    fn card(&self, r: Rect, l: &Layout) {
+        bank(r, l.unit * 0.6);
+    }
+
+    /// A card's heading, centred, with an optional smaller line under it.
+    fn heading(&self, card: Rect, text: &str, sub: Option<&str>, l: &Layout) {
+        let ty = Type::of(l);
+        let p = pal();
+        let cx = card.center().x;
+        let y = l.heading_y(card);
+        self.text_centered(text, cx, y, ty.huge, card.w * 0.86, Weight::Bold, p.frost);
+        if let Some(sub) = sub {
+            let soft = alpha(p.frost, 0.8);
+            self.text_centered(
+                sub,
+                cx,
+                y + ty.body * 1.5,
+                ty.body,
+                card.w * 0.86,
+                Weight::Regular,
+                soft,
+            );
+        }
+    }
+
+    /// Rows of `label   value` down a card, the value at the right, a scored line under each.
+    fn rows(&self, card: Rect, top: f32, rows: &[(&str, String)], l: &Layout) {
+        let ty = Type::of(l);
+        let p = pal();
+        let pad = l.unit * 2.2;
+        let (x0, x1) = (card.x + pad, card.right() - pad);
+        let step = l.unit * 1.75;
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let y = top + (i as f32 + 0.7) * step;
+            // The first row is the one that matters most.
+            let (size, weight) = if i == 0 {
+                (ty.large, Weight::Bold)
+            } else {
+                (ty.body, Weight::Regular)
+            };
+            self.text(label, x0, y, size, weight, p.frost);
+            let w = self.measure(value, size, weight);
+            self.text(value, x1 - w, y, size, weight, p.frost);
+            draw_rectangle(x0, y + step * 0.26, x1 - x0, 1.0, alpha(p.score, 0.7));
+        }
+    }
+
+    // ---------- the counters ----------
+
+    pub(super) fn draw_hud(&self, game: &Game, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let h = l.hud;
+        let left = game.mines_left().to_string();
+        let time = format_time(game.time);
+        let big = l.unit * 2.5;
+        if l.tall {
+            // A bar: sprigs left, the time in the middle, the pause button at the end.
+            let base = h.y + h.h / 2.0 + big * 0.34;
+            let icon = big * 1.05;
+            sprig(vec2(h.x, h.y + (h.h - icon) / 2.0), icon, (3, 1), 1.0);
+            self.figures(&left, h.x + icon * 1.05, base, big, p.ink);
+            let w = self.figures_width(&time, big);
+            // Centred between the counter and the pause button when there's room.
+            let cx = (h.x + l.pause.x) / 2.0;
+            self.figures(&time, cx - w / 2.0, base, big, p.ink);
+        } else {
+            let fit = |text: &str, y: f32, size: f32, w: Weight, c: Color| {
+                self.text_fitted(text, h.x, y, size, h.w, w, c);
+            };
+            let soft = alpha(p.ink, 0.75);
+            let mut y = h.y + ty.huge;
+            fit("Firn", y, ty.huge * 1.15, Weight::Bold, p.ink);
+            y += ty.body * 1.7;
+            fit(game.difficulty.name(), y, ty.body, Weight::Bold, p.ink);
+            y += ty.small * 1.4;
+            fit(&describe(game.spec), y, ty.small, Weight::Regular, soft);
+            if game.difficulty == Difficulty::Daily {
+                y += ty.small * 1.4;
+                fit(&format_day(view.today), y, ty.small, Weight::Regular, soft);
+            }
+
+            y += l.unit * 4.2;
+            let icon = big * 1.05;
+            sprig(vec2(h.x - icon * 0.1, y - icon * 0.86), icon, (3, 1), 1.0);
+            self.figures(&left, h.x + icon * 0.95, y, big, p.ink);
+            y += ty.small * 1.5;
+            fit("sprigs left", y, ty.small, Weight::Regular, soft);
+
+            y += l.unit * 3.6;
+            self.figures(&time, h.x, y, big, p.ink);
+            y += ty.small * 1.5;
+            fit("time", y, ty.small, Weight::Regular, soft);
+
+            let lines: &[&str] = if game.start().is_some() {
+                &[
+                    "Begin at the lit patch:",
+                    "it's the same lake for",
+                    "everyone today.",
+                ]
+            } else if view.touch {
+                &[
+                    "Tap to sweep",
+                    "Hold to mark",
+                    "Tap a number to",
+                    "sweep round it",
+                ]
+            } else {
+                &[
+                    "Click  Sweep",
+                    "Right click  Mark",
+                    "Click a number  Sweep round it",
+                    "Arrows, Space, F  The same",
+                    "Wheel  Zoom",
+                    "Esc  Pause",
+                ]
+            };
+            let top = l.mode.map_or(l.pause.y, |m| m.y);
+            let mut y = top - l.unit * 1.2 - (lines.len() - 1) as f32 * ty.small * 1.35;
+            for line in lines {
+                fit(line, y, ty.small, Weight::Regular, soft);
+                y += ty.small * 1.35;
+            }
+        }
+        if !game.is_over() {
+            self.pause_button(l, game.is_paused(), view);
+        }
+        if let Some([sweep, mark]) = l.mode_halves() {
+            self.mode_switch(l, sweep, mark, view);
+        }
+    }
+
+    /// A pad of snow with two bars drawn in it, or a play mark while paused.
+    fn pause_button(&self, l: &Layout, paused: bool, view: &View) {
+        let p = pal();
+        let r = l.pause;
+        let (top, ink) = self.button_face(r, Face::Snow, 1.0, l, view);
+        let c = top.center();
+        let s = top.h.min(top.w) * 0.17;
+        if paused {
+            draw_triangle(
+                c + vec2(-s * 0.8, -s * 1.2),
+                c + vec2(-s * 0.8, s * 1.2),
+                c + vec2(s * 1.3, 0.0),
+                ink,
+            );
+        } else {
+            draw_rectangle(c.x - s * 1.15, c.y - s * 1.2, s * 0.8, s * 2.4, ink);
+            draw_rectangle(c.x + s * 0.35, c.y - s * 1.2, s * 0.8, s * 2.4, ink);
+        }
+        let _ = p;
+    }
+
+    /// The Sweep / Mark switch: one pad of snow, the half in use lit by the lamp.
+    fn mode_switch(&self, l: &Layout, sweep: Rect, mark: Rect, view: &View) {
+        let p = pal();
+        let whole = Rect::new(sweep.x, sweep.y, sweep.w + mark.w, sweep.h);
+        let depth = l.unit * 0.28;
+        let top = Rect::new(whole.x, whole.y, whole.w, whole.h - depth);
+        slab(top, l.unit * 0.55, depth, p.snow, p.snow_shade);
+        let lit = if view.marking { mark } else { sweep };
+        let inset = l.unit * 0.25;
+        let on = Rect::new(
+            lit.x + inset,
+            lit.y + inset,
+            lit.w - 2.0 * inset,
+            lit.h - depth - 2.0 * inset,
+        );
+        slab(on, l.unit * 0.4, 0.0, p.lamp, p.lamp);
+        let size = (top.h * 0.4).min(Type::of(l).body * 1.1);
+        for (r, label, active) in [
+            (sweep, "Sweep", !view.marking),
+            (mark, "Mark", view.marking),
+        ] {
+            let ink = if active { p.on_lamp } else { p.trace };
+            let weight = if active {
+                Weight::Bold
+            } else {
+                Weight::Regular
+            };
+            let cy = r.y + (r.h - depth) / 2.0;
+            self.text_centered(
+                label,
+                r.center().x,
+                cy + size * 0.34,
+                size,
+                r.w * 0.8,
+                weight,
+                ink,
+            );
+        }
+    }
+
+    // ---------- the title ----------
+
+    /// The name, swept out of a field of snow letter by letter.
+    fn title_art(&self, r: Rect, t: f32, reduced: bool) {
+        let p = pal();
+        let (cols, rows) = (18usize, 7usize);
+        let s = r.w / cols as f32;
+        draw_rectangle(r.x, r.y, r.w, s * rows as f32, p.ice);
+        for y in 0..rows {
+            for x in 0..cols {
+                let at = vec2(r.x + x as f32 * s, r.y + y as f32 * s);
+                let letter = (1..=5).contains(&y)
+                    && (1..=16).contains(&x)
+                    && NAME[y - 1].as_bytes()[x - 1] == b'#';
+                // Each column of the name is swept a moment after the one before.
+                let swept = letter && (reduced || t > 0.25 + x as f32 * 0.05);
+                if swept {
+                    let line = (s * 0.04).max(1.0);
+                    draw_rectangle(at.x + s - line, at.y, line, s, alpha(p.score, 0.45));
+                    draw_rectangle(at.x, at.y + s - line, s, line, alpha(p.score, 0.45));
+                } else {
+                    snow_pad(at, s, (x as i32 + 60, y as i32 + 60), None);
+                }
+            }
+        }
+        // One sprig, where a warden would have stood it.
+        sprig(vec2(r.x + 16.0 * s, r.y), s, (7, 7), 1.0);
+    }
+
+    pub(super) fn draw_title(&self, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let card = l.title_card();
+        self.card(card, l);
+        self.title_art(l.title_art(), view.title_time, view.reduced);
+        let any = Spec::new(9, 9, 10);
+        for (item, r) in l.title_buttons() {
+            let difficulty = match item {
+                TitleItem::Beginner => Some(Difficulty::Beginner),
+                TitleItem::Intermediate => Some(Difficulty::Intermediate),
+                TitleItem::Expert => Some(Difficulty::Expert),
+                TitleItem::Custom => Some(Difficulty::Custom),
+                TitleItem::Daily => Some(Difficulty::Daily),
+                _ => None,
+            };
+            // The one Enter starts is lit.
+            let face = if difficulty == Some(view.last) {
+                Face::Main
+            } else {
+                Face::Snow
+            };
+            match (item, difficulty) {
+                (TitleItem::Custom, _) => {
+                    self.button_two(r, "Custom", &describe(view.custom), face, 1.0, l, view)
+                }
+                (TitleItem::Daily, _) => {
+                    let sub = format!("{}, the same lake for everyone", format_day(view.today));
+                    self.button_two(r, "Daily", &sub, face, 1.0, l, view)
+                }
+                (_, Some(d)) => {
+                    let spec = d.spec(any, l.tall);
+                    self.button_two(r, d.name(), &describe(spec), face, 1.0, l, view)
+                }
+                (TitleItem::Gallery, _) => self.button(r, "Gallery", Face::Snow, 0.4, l, view),
+                (TitleItem::Themes, _) => self.button(r, "Themes", Face::Snow, 0.4, l, view),
+                _ => self.button(r, "Stats", Face::Snow, 0.4, l, view),
+            }
+        }
+        if !l.tall {
+            // The shore stays quiet: the name, what the game is, and the keys.
+            let h = l.hud;
+            let soft = alpha(p.ink, 0.75);
+            let mut y = h.y + ty.huge;
+            self.text_fitted("Firn", h.x, y, ty.huge * 1.15, h.w, Weight::Bold, p.ink);
+            y += ty.body * 1.7;
+            for line in [
+                "Sweep the snow off",
+                "the lake. Mark the",
+                "thin ice. No guessing,",
+                "ever.",
+            ] {
+                self.text_fitted(line, h.x, y, ty.body, h.w, Weight::Regular, p.ink);
+                y += ty.body * 1.3;
+            }
+            if !view.touch {
+                y += ty.body;
+                for line in [
+                    "1 to 4  Choose a lake",
+                    "D  Daily",
+                    "Enter  Play the lit one",
+                    "M  Sound",
+                    "N  Music",
+                    "V  Motion",
+                    "Q  Quit",
+                ] {
+                    self.text_fitted(line, h.x, y, ty.small, h.w, Weight::Regular, soft);
+                    y += ty.small * 1.4;
+                }
+            }
+        }
+    }
+
+    // ---------- a custom board ----------
+
+    pub(super) fn draw_custom(&self, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let card = l.custom_card();
+        self.card(card, l);
+        let most = Spec::max_mines(view.custom.width, view.custom.height);
+        let sub = format!("At most {most} mines on a lake this size");
+        self.heading(card, "Custom lake", Some(&sub), l);
+        let values = [view.custom.width, view.custom.height, view.custom.mines];
+        let labels = ["Width", "Height", "Mines"];
+        let buttons = l.custom_buttons();
+        for (item, r) in &buttons {
+            match *item {
+                CustomItem::Less(row) => {
+                    self.button(*r, "−", Face::Snow, 1.0, l, view);
+                    let more = buttons
+                        .iter()
+                        .find(|b| b.0 == CustomItem::More(row))
+                        .map_or(*r, |b| b.1);
+                    // The label at the left of the row, the value between its two buttons.
+                    let base = r.center().y + ty.large * 0.3;
+                    self.text(
+                        labels[row],
+                        card.x + l.unit * 2.2,
+                        base,
+                        ty.large,
+                        Weight::Regular,
+                        p.frost,
+                    );
+                    let value = values[row].to_string();
+                    let w = self.figures_width(&value, ty.large * 1.15);
+                    let cx = (r.right() + more.x) / 2.0;
+                    self.figures(&value, cx - w / 2.0, base, ty.large * 1.15, p.frost);
+                }
+                CustomItem::More(_) => self.button(*r, "+", Face::Snow, 1.0, l, view),
+                CustomItem::Play => {
+                    let label = if view.touch { "Play" } else { "Play (Enter)" };
+                    self.button(*r, label, Face::Main, 1.0, l, view)
+                }
+                CustomItem::Back => {
+                    let label = if view.touch { "Back" } else { "Back (Esc)" };
+                    self.button(*r, label, Face::Snow, 1.0, l, view)
+                }
+            }
+        }
+    }
+
+    // ---------- paused ----------
+
+    pub(super) fn draw_pause(&self, l: &Layout, view: &View) {
+        let card = l.pause_card(view.touch);
+        self.card(card, l);
+        self.heading(card, "Paused", None, l);
+        let on_off = |name: &str, on: bool| format!("{name} {}", if on { "on" } else { "off" });
+        let switch = |on: bool| if on { Face::Snow } else { Face::Bare };
+        for (b, r) in l.pause_buttons(view.touch) {
+            let (label, face) = match b {
+                Button::Resume => ("Carry on".to_owned(), Face::Main),
+                Button::Restart => ("New lake".to_owned(), Face::Snow),
+                Button::Title => ("Title".to_owned(), Face::Snow),
+                Button::Sound => (on_off("Sound", !view.muted), switch(!view.muted)),
+                Button::Music => (on_off("Music", view.music), switch(view.music)),
+                Button::Motion => (on_off("Motion", !view.reduced), switch(!view.reduced)),
+                Button::Vibrate => (on_off("Vibrate", view.vibrate), switch(view.vibrate)),
+                Button::Questions => (
+                    on_off("Question marks", view.questions),
+                    switch(view.questions),
+                ),
+            };
+            self.button(r, &label, face, 1.0, l, view);
+        }
+    }
+
+    // ---------- the results ----------
+
+    /// The results card: what happened and how it went, laid over the lake after a moment.
+    pub(super) fn draw_results(&self, game: &Game, l: &Layout, t: f32, view: &View) {
+        if t < RESULTS_DELAY && !view.reduced {
+            return;
+        }
+        let card = l.results_card();
+        self.card(card, l);
+        let won = game.is_won();
+        let heading = if won {
+            "The lake is open"
+        } else {
+            "The ice gave way"
+        };
+        let sub = match game.difficulty {
+            Difficulty::Daily => format!("Daily, {}", format_day(view.today)),
+            d => format!("{}, {}", d.name(), describe(game.spec)),
+        };
+        self.heading(card, heading, Some(&sub), l);
+        let bv = game.three_bv();
+        let rows: Vec<(&str, String)> = if won {
+            vec![
+                ("Time", format_time_exact(game.time)),
+                ("3BV", bv.to_string()),
+                (
+                    "3BV a second",
+                    format!("{:.2}", score::per_second(bv, game.time)),
+                ),
+                ("Moves", game.moves.len().to_string()),
+            ]
+        } else {
+            vec![
+                ("Swept", format!("{:.0} %", (game.swept() * 100.0).floor())),
+                ("Time", format_time_exact(game.time)),
+                ("3BV", bv.to_string()),
+                ("Moves", game.moves.len().to_string()),
+            ]
+        };
+        let top = l.heading_y(card) + l.unit * 2.6;
+        self.rows(card, top, &rows[..rows.len().min(Layout::RESULT_LINES)], l);
+        for (item, r) in l.results_buttons() {
+            let (label, face) = match (item, view.touch) {
+                (ResultItem::Again, true) => ("New lake", Face::Main),
+                (ResultItem::Again, false) => ("New lake (R)", Face::Main),
+                (ResultItem::Look, _) => ("See the lake", Face::Snow),
+                (ResultItem::Title, _) => ("Title", Face::Snow),
+            };
+            self.button(r, label, face, 1.0, l, view);
+        }
+    }
+
+    /// While the card is put aside: how to bring it back.
+    pub(super) fn draw_looking_hint(&self, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let text = if view.touch {
+            "Tap for the results"
+        } else {
+            "Click or Enter for the results"
+        };
+        let (x, y) = if l.tall {
+            (l.hud.x, l.hud.bottom() - ty.small * 0.2)
+        } else {
+            (l.hud.x, l.hud.bottom() - ty.small * 0.4)
+        };
+        if !l.tall {
+            self.text_fitted(
+                text,
+                x,
+                y,
+                ty.small,
+                l.hud.w,
+                Weight::Regular,
+                alpha(pal().ink, 0.8),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_fits_its_grid() {
+        assert!(NAME.iter().all(|row| row.len() == 16));
+        // Each letter has something in every one of its five rows.
+        for row in NAME {
+            for letter in [0..3, 4..7, 8..11, 12..16] {
+                assert!(row[letter].contains('#'), "{row}");
+            }
+        }
+    }
+
+    #[test]
+    fn boards_are_described_plainly() {
+        assert_eq!(describe(Spec::new(30, 16, 99)), "30 × 16, 99 mines");
+    }
+}

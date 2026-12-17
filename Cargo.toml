@@ -6,6 +6,7 @@ description = "Firn: a no-guess Minesweeper on a frozen lake"
 license = "MIT"
 
 [dependencies]
+macroquad = { version = "0.4", features = ["audio"] }
 
 [profile.dev]
 opt-level = 1

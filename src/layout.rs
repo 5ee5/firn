@@ -1,0 +1,534 @@
+//! Where everything goes on screen, from the screen's size alone. Pure, so it's tested without
+//! a window.
+//!
+//! - **Tall** (a phone held upright, or a tall window): a bar on top with the sprigs left, the
+//!   time and the pause button; the lake under it; and at the foot, on touch screens, the
+//!   Sweep / Mark switch where a thumb reaches.
+//! - **Wide** (a desktop window): a column on the left with the name, the counters and the
+//!   pause button, and the lake taking the rest.
+//!
+//! Sizes are in units of `unit`, which follows the screen, so text and buttons scale with it.
+
+use macroquad::math::{vec2, Rect, Vec2};
+
+/// Taller than wide by this much switches to the tall layout.
+const TALL_RATIO: f32 = 1.15;
+
+/// The pause screen's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Resume,
+    Restart,
+    Sound,
+    Music,
+    Motion,
+    /// Question marks as a third mark after a flag.
+    Questions,
+    /// Touch screens only.
+    Vibrate,
+    Title,
+}
+
+/// The title screen's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleItem {
+    Beginner,
+    Intermediate,
+    Expert,
+    Custom,
+    Daily,
+    Gallery,
+    Themes,
+    Stats,
+}
+
+/// The results card's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultItem {
+    Again,
+    /// Puts the card aside to look at the lake.
+    Look,
+    Title,
+}
+
+/// The custom screen's controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomItem {
+    /// Less or more of row 0 (width), 1 (height) or 2 (mines).
+    Less(usize),
+    More(usize),
+    Play,
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    pub width: f32,
+    pub height: f32,
+    pub tall: bool,
+    /// The size everything is measured in: about the height of a line of text.
+    pub unit: f32,
+    /// The smallest a button may be, in pixels: 48 dp on a phone.
+    pub tap: f32,
+    /// The counters, and in the wide layout the name.
+    pub hud: Rect,
+    /// The part of the screen the board may use.
+    pub lake: Rect,
+    /// The pause button.
+    pub pause: Rect,
+    /// The Sweep / Mark switch, on touch screens.
+    pub mode: Option<Rect>,
+}
+
+impl Layout {
+    /// The layout for a `width` × `height` screen. `touch` adds the Sweep / Mark switch, and
+    /// `px_per_dp` sizes buttons for a finger.
+    pub fn new(width: f32, height: f32, touch: bool, px_per_dp: f32) -> Self {
+        let (w, h) = (width.max(1.0), height.max(1.0));
+        let tap = if touch { 48.0 * px_per_dp } else { 0.0 };
+        if h > w * TALL_RATIO {
+            Self::tall(w, h, touch, tap)
+        } else {
+            Self::wide(w, h, touch, tap)
+        }
+    }
+
+    fn tall(w: f32, h: f32, touch: bool, tap: f32) -> Self {
+        let unit = (w / 26.0).min(h / 40.0);
+        let m = unit * 0.8;
+        let top = unit * 0.7;
+        let hud_h = (unit * 4.2).max(tap);
+        let hud = Rect::new(m, top, w - 2.0 * m, hud_h);
+        let p = hud_h.min((unit * 3.4).max(tap));
+        let pause = Rect::new(hud.right() - p, hud.y + (hud_h - p) / 2.0, p, p);
+        let gap = unit * 0.7;
+        let mut bottom = h - m;
+        let mode = touch.then(|| {
+            let mh = (unit * 3.6).max(tap);
+            let mw = (w - 2.0 * m).min(unit * 20.0);
+            let r = Rect::new((w - mw) / 2.0, h - unit * 1.2 - mh, mw, mh);
+            bottom = r.y - gap;
+            r
+        });
+        let lake_top = hud.bottom() + gap;
+        let lake = Rect::new(m, lake_top, w - 2.0 * m, (bottom - lake_top).max(1.0));
+        Self {
+            width: w,
+            height: h,
+            tall: true,
+            unit,
+            tap,
+            hud,
+            lake,
+            pause,
+            mode,
+        }
+    }
+
+    fn wide(w: f32, h: f32, touch: bool, tap: f32) -> Self {
+        let unit = (h / 44.0).min(w / 58.0);
+        let m = unit * 1.4;
+        let col = (w * 0.2).clamp(unit * 11.0, unit * 15.0);
+        let hud = Rect::new(m, m, col, h - 2.0 * m);
+        let p = (unit * 3.4).max(tap);
+        let pause = Rect::new(hud.x, hud.bottom() - p, p, p);
+        let mode = touch.then(|| {
+            let mh = (unit * 3.4).max(tap);
+            Rect::new(hud.x, pause.y - unit - mh, col, mh)
+        });
+        let x = hud.right() + m;
+        let lake = Rect::new(x, m, (w - m - x).max(1.0), h - 2.0 * m);
+        Self {
+            width: w,
+            height: h,
+            tall: false,
+            unit,
+            tap,
+            hud,
+            lake,
+            pause,
+            mode,
+        }
+    }
+
+    /// The largest a cell is drawn when the whole board fits, so Beginner isn't blown up to
+    /// fill a big window.
+    pub fn largest_cell(&self) -> f32 {
+        self.unit * 3.4
+    }
+
+    /// The largest a cell can be zoomed to.
+    pub fn closest_cell(&self) -> f32 {
+        self.unit * 4.2
+    }
+
+    /// The cell size the board starts at on a touch screen: big enough to tap surely.
+    pub fn comfortable_cell(&self) -> f32 {
+        self.tap * 0.7
+    }
+
+    /// How tall a button is: a couple of lines, and never under a finger's width.
+    pub fn button_h(&self) -> f32 {
+        (self.unit * 3.2).max(self.tap)
+    }
+
+    /// The two halves of the Sweep / Mark switch.
+    pub fn mode_halves(&self) -> Option<[Rect; 2]> {
+        self.mode.map(|r| {
+            [
+                Rect::new(r.x, r.y, r.w / 2.0, r.h),
+                Rect::new(r.x + r.w / 2.0, r.y, r.w / 2.0, r.h),
+            ]
+        })
+    }
+
+    /// A card for a screen, over the lake: `rows` buttons high plus `extra` units, and as
+    /// wide as suits it. Shrunk to the lake if the lake is smaller.
+    fn card(&self, rows: f32, extra: f32) -> (Rect, f32) {
+        let pad = self.unit * 1.4;
+        let w = self.lake.w.min(self.unit * 30.0);
+        let room = self.lake.h - 2.0 * pad - extra * self.unit;
+        // Buttons shrink before the card overflows.
+        let gaps = 0.22;
+        let bh = self
+            .button_h()
+            .min(room / (rows + (rows - 1.0).max(0.0) * gaps))
+            .max(1.0);
+        let h = (rows * bh + (rows - 1.0).max(0.0) * bh * gaps + extra * self.unit + 2.0 * pad)
+            .min(self.lake.h);
+        let c = self.lake.center();
+        (Rect::new(c.x - w / 2.0, c.y - h / 2.0, w, h), bh)
+    }
+
+    /// Rows of buttons stacked up from the foot of `card`: each row is a list of items that
+    /// share it equally. Returns each item's rectangle.
+    fn rows_from_foot<T: Copy>(&self, card: Rect, bh: f32, rows: &[&[T]]) -> Vec<(T, Rect)> {
+        let pad = self.unit * 1.4;
+        let gap = bh * 0.22;
+        let n = rows.len() as f32;
+        let top = card.bottom() - pad - n * bh - (n - 1.0) * gap;
+        let (x, w) = (card.x + pad, card.w - 2.0 * pad);
+        let mut out = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let y = top + i as f32 * (bh + gap);
+            let each = (w - gap * (row.len() - 1) as f32) / row.len() as f32;
+            for (k, &item) in row.iter().enumerate() {
+                out.push((item, Rect::new(x + k as f32 * (each + gap), y, each, bh)));
+            }
+        }
+        out
+    }
+
+    /// The title screen's card: the name on top and the buttons under it.
+    pub fn title_card(&self) -> Rect {
+        self.card(4.0, self.title_art_h() + 1.2).0
+    }
+
+    /// How tall the title's name is, in units: it's drawn 18 cells wide and 7 high.
+    fn title_art_h(&self) -> f32 {
+        let w = self.lake.w.min(self.unit * 30.0) - self.unit * 2.8;
+        (w * 7.0 / 18.0 / self.unit).min(self.lake.h / self.unit * 0.26)
+    }
+
+    /// Where the title's name is drawn, at the head of its card.
+    pub fn title_art(&self) -> Rect {
+        let card = self.title_card();
+        let pad = self.unit * 1.4;
+        let h = self.title_art_h() * self.unit;
+        let w = (h * 18.0 / 7.0).min(card.w - 2.0 * pad);
+        Rect::new(card.center().x - w / 2.0, card.y + pad, w, w * 7.0 / 18.0)
+    }
+
+    pub fn title_buttons(&self) -> Vec<(TitleItem, Rect)> {
+        use TitleItem::*;
+        let (card, bh) = self.card(4.0, self.title_art_h() + 1.2);
+        self.rows_from_foot(
+            card,
+            bh,
+            &[
+                &[Beginner, Intermediate],
+                &[Expert, Custom],
+                &[Daily],
+                &[Gallery, Themes, Stats],
+            ],
+        )
+    }
+
+    /// The pause screen's card.
+    pub fn pause_card(&self, vibrate: bool) -> Rect {
+        self.card(Self::pause_rows(vibrate), 3.2).0
+    }
+
+    fn pause_rows(vibrate: bool) -> f32 {
+        if vibrate {
+            6.0
+        } else {
+            5.0
+        }
+    }
+
+    /// The pause screen's buttons under its heading: carry on, a new lake, the settings two
+    /// by two, and back to the title. `vibrate` (touch screens) adds a switch.
+    pub fn pause_buttons(&self, vibrate: bool) -> Vec<(Button, Rect)> {
+        use Button::*;
+        let (card, bh) = self.card(Self::pause_rows(vibrate), 3.2);
+        let rows: &[&[Button]] = if vibrate {
+            &[
+                &[Resume],
+                &[Restart, Title],
+                &[Sound, Music],
+                &[Motion, Vibrate],
+                &[Questions],
+            ]
+        } else {
+            &[
+                &[Resume],
+                &[Restart, Title],
+                &[Sound, Music],
+                &[Motion, Questions],
+            ]
+        };
+        self.rows_from_foot(card, bh, rows).into_iter().collect()
+    }
+
+    /// How many lines the results card has room for above its buttons.
+    pub const RESULT_LINES: usize = 6;
+
+    /// The results card.
+    pub fn results_card(&self) -> Rect {
+        self.card(2.0, 4.6 + Self::RESULT_LINES as f32 * 1.75).0
+    }
+
+    pub fn results_buttons(&self) -> Vec<(ResultItem, Rect)> {
+        use ResultItem::*;
+        let (card, bh) = self.card(2.0, 4.6 + Self::RESULT_LINES as f32 * 1.75);
+        self.rows_from_foot(card, bh, &[&[Again], &[Look, Title]])
+    }
+
+    /// The custom screen's card.
+    pub fn custom_card(&self) -> Rect {
+        self.card(5.0, 5.6).0
+    }
+
+    /// The custom screen: three rows of less / value / more, then Play and Back. The value
+    /// sits between each row's two buttons.
+    pub fn custom_buttons(&self) -> Vec<(CustomItem, Rect)> {
+        use CustomItem::*;
+        let (card, bh) = self.card(5.0, 5.6);
+        let foot = self.rows_from_foot(card, bh, &[&[0usize], &[1], &[2], &[3], &[4]]);
+        let mut out = Vec::new();
+        for (row, r) in foot {
+            match row {
+                3 => out.push((Play, r)),
+                4 => out.push((Back, r)),
+                _ => {
+                    // The row's right half: less, the value, more.
+                    let side = r.h.max(self.unit * 3.2);
+                    out.push((Less(row), Rect::new(r.right() - 3.4 * side, r.y, side, r.h)));
+                    out.push((More(row), Rect::new(r.right() - side, r.y, side, r.h)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The baseline for a card's heading.
+    pub fn heading_y(&self, card: Rect) -> f32 {
+        card.y + self.unit * 3.6
+    }
+
+    /// The middle of the lake.
+    pub fn lake_centre(&self) -> Vec2 {
+        vec2(
+            self.lake.x + self.lake.w / 2.0,
+            self.lake.y + self.lake.h / 2.0,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inside(outer: Rect, r: Rect) -> bool {
+        let e = 0.01;
+        r.x >= outer.x - e
+            && r.y >= outer.y - e
+            && r.right() <= outer.right() + e
+            && r.bottom() <= outer.bottom() + e
+    }
+
+    fn overlap(a: Rect, b: Rect) -> bool {
+        a.intersect(b).is_some_and(|i| i.w > 0.01 && i.h > 0.01)
+    }
+
+    /// Windows and phones, as `(width, height, touch, px per dp)`.
+    const SCREENS: [(f32, f32, bool, f32); 10] = [
+        (1000.0, 760.0, false, 1.0),
+        (1920.0, 1080.0, false, 1.0),
+        (640.0, 480.0, false, 1.0),
+        (2560.0, 1080.0, false, 1.0),
+        (540.0, 1100.0, false, 1.0),
+        (1080.0, 2400.0, true, 2.625),
+        (720.0, 1280.0, true, 2.0),
+        (1440.0, 3120.0, true, 3.5),
+        (1080.0, 1920.0, true, 3.0),
+        (1280.0, 800.0, true, 1.5),
+    ];
+
+    fn layouts() -> impl Iterator<Item = Layout> {
+        SCREENS
+            .into_iter()
+            .map(|(w, h, touch, dp)| Layout::new(w, h, touch, dp))
+    }
+
+    #[test]
+    fn tall_screens_get_the_tall_layout() {
+        assert!(!Layout::new(1000.0, 760.0, false, 1.0).tall);
+        assert!(!Layout::new(800.0, 800.0, false, 1.0).tall);
+        assert!(Layout::new(540.0, 1100.0, false, 1.0).tall);
+        assert!(Layout::new(1080.0, 2400.0, true, 2.625).tall);
+    }
+
+    #[test]
+    fn everything_is_on_screen_and_nothing_overlaps() {
+        for l in layouts() {
+            let screen = Rect::new(0.0, 0.0, l.width, l.height);
+            let mut parts = vec![l.hud, l.lake];
+            parts.extend(l.mode);
+            for p in &parts {
+                assert!(inside(screen, *p), "{l:?}");
+                assert!(p.w > 0.0 && p.h > 0.0);
+            }
+            assert!(!overlap(l.hud, l.lake), "{l:?}");
+            assert!(inside(l.hud, l.pause), "{l:?}");
+            if let Some(m) = l.mode {
+                assert!(!overlap(m, l.lake) && !overlap(m, l.pause), "{l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lake_gets_most_of_the_screen() {
+        for l in layouts() {
+            let share = l.lake.w * l.lake.h / (l.width * l.height);
+            assert!(share > 0.55, "{share} of {}x{}", l.width, l.height);
+        }
+    }
+
+    #[test]
+    fn the_switch_is_only_on_touch_screens_and_under_the_thumb() {
+        assert_eq!(Layout::new(540.0, 1100.0, false, 1.0).mode, None);
+        let l = Layout::new(1080.0, 2400.0, true, 2.625);
+        let m = l.mode.unwrap();
+        assert!(m.y > l.lake.bottom());
+        assert!(m.bottom() > l.height * 0.9);
+        let [sweep, mark] = l.mode_halves().unwrap();
+        assert!(!overlap(sweep, mark));
+        assert!(sweep.w >= l.tap && sweep.h >= l.tap);
+    }
+
+    #[test]
+    fn touch_targets_are_at_least_48_dp() {
+        for (w, h, touch, dp) in SCREENS {
+            if !touch {
+                continue;
+            }
+            let l = Layout::new(w, h, touch, dp);
+            let least = 48.0 * dp - 0.01;
+            assert!(l.pause.w >= least && l.pause.h >= least, "{w}x{h}");
+            let mut all: Vec<Rect> = l.title_buttons().into_iter().map(|b| b.1).collect();
+            all.extend(l.pause_buttons(true).into_iter().map(|b| b.1));
+            all.extend(l.results_buttons().into_iter().map(|b| b.1));
+            all.extend(l.custom_buttons().into_iter().map(|b| b.1));
+            for r in all {
+                assert!(r.h >= least && r.w >= least, "{w}x{h}: {r:?}");
+            }
+        }
+    }
+
+    /// A card's buttons are inside it, apart from each other, and the card is on the lake.
+    fn check_card<T: std::fmt::Debug>(l: &Layout, card: Rect, buttons: &[(T, Rect)]) {
+        assert!(inside(l.lake, card), "{l:?} {card:?}");
+        for (i, (item, r)) in buttons.iter().enumerate() {
+            assert!(
+                inside(card, *r),
+                "{item:?} {r:?} outside {card:?} at {}x{}",
+                l.width,
+                l.height
+            );
+            assert!(r.w > l.unit && r.h > l.unit * 0.9, "{item:?} too small");
+            for (other, o) in &buttons[i + 1..] {
+                assert!(!overlap(*r, *o), "{item:?} over {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_cards_buttons_fit_inside_it() {
+        for l in layouts() {
+            check_card(&l, l.title_card(), &l.title_buttons());
+            for vibrate in [false, true] {
+                check_card(&l, l.pause_card(vibrate), &l.pause_buttons(vibrate));
+            }
+            check_card(&l, l.results_card(), &l.results_buttons());
+            check_card(&l, l.custom_card(), &l.custom_buttons());
+        }
+    }
+
+    #[test]
+    fn headings_and_the_name_clear_the_buttons() {
+        for l in layouts() {
+            let art = l.title_art();
+            assert!(inside(l.title_card(), art), "{l:?}");
+            let first = l.title_buttons()[0].1;
+            assert!(art.bottom() <= first.y, "{}x{}", l.width, l.height);
+            for (card, top) in [
+                (l.pause_card(true), l.pause_buttons(true)[0].1),
+                (l.results_card(), l.results_buttons()[0].1),
+                (l.custom_card(), l.custom_buttons()[0].1),
+            ] {
+                assert!(l.heading_y(card) < top.y, "{}x{}", l.width, l.height);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pause_screen_has_each_button_once() {
+        let l = Layout::new(1000.0, 760.0, false, 1.0);
+        let names = |v: bool| {
+            l.pause_buttons(v)
+                .into_iter()
+                .map(|b| b.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false).len(), 7);
+        assert!(!names(false).contains(&Button::Vibrate));
+        assert_eq!(names(true).len(), 8);
+        assert!(names(true).contains(&Button::Vibrate));
+    }
+
+    #[test]
+    fn the_custom_screen_has_less_and_more_for_each_row() {
+        let l = Layout::new(1000.0, 760.0, false, 1.0);
+        let b = l.custom_buttons();
+        for row in 0..3 {
+            let less = b.iter().find(|x| x.0 == CustomItem::Less(row)).unwrap().1;
+            let more = b.iter().find(|x| x.0 == CustomItem::More(row)).unwrap().1;
+            assert!(less.right() < more.x, "room for the value between");
+            assert_eq!(less.y, more.y);
+        }
+        assert_eq!(b.len(), 8);
+    }
+
+    #[test]
+    fn cells_have_sensible_limits() {
+        for l in layouts() {
+            assert!(l.largest_cell() <= l.closest_cell());
+            if l.tap > 0.0 {
+                assert!(l.comfortable_cell() >= l.tap * 0.6);
+                assert!(l.closest_cell() >= l.comfortable_cell(), "{l:?}");
+            }
+        }
+    }
+}

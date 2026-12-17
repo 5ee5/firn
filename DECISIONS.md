@@ -75,3 +75,32 @@ came up.
     among the cells outside the first sweep's clear zone, so moving the first cell by one only
     changes a board when a mine would have landed in the new zone. That's left as it is: it
     makes a seed feel like "a board", not one of 81.
+
+## Phase 3: the desktop game
+
+26. **A screen is tall when it's more than 1.15 times as high as it is wide.** Anything squarer
+    gets the wide layout, with the counters in a column on the left. Expert is 30 × 16 on a wide
+    screen and 16 × 30 on a tall one, decided when the board is made, not when the window is
+    resized: a board in play is never turned.
+27. **A click counts where it was let go, if that's where it was pressed.** Pressing one cell
+    and letting go on another does nothing, so a slip can be taken back. Dragging the lake
+    moves it only when it's zoomed in, and a drag is never a click.
+28. **Right click marks at once, on the press.** Middle click on a number sweeps round it, like
+    a click. `F` marks the cell under the pointer, or under the keyboard's cursor.
+29. **The whole game can be played from the keyboard.** Arrows or WASD move a cursor, Space or
+    Enter sweeps, `F` marks. The cursor shows only while the keyboard is in use. `D` starts the
+    daily lake on the title screen and is "right" on the lake.
+30. **The results card waits 1.4 seconds,** so the lake is seen first, and "See the lake" puts
+    the card aside again. With reduced motion it's there at once.
+31. **Zoom is from the whole lake to cells about 4 units across,** by wheel or `+` `-` `0`,
+    about the pointer. Cells are never drawn larger than 3.4 units when the whole lake fits,
+    so Beginner isn't a wall of huge squares on a big screen.
+32. **Cracks run under the numbers.** Losing mustn't cost the board its readability: the
+    numbers are drawn over the cracks, the holes over everything.
+33. **Extra dev hooks beyond Tessera's four:** `MINES_DIFFICULTY`, `MINES_MENU`, `MINES_LOSE`
+    and `MINES_TOUCH` (see `src/dev.rs`). The moves a screenshot plays are the solver's own, so
+    a shot of move 30 is a real position.
+34. **Gallery, Themes and Stats are on the title screen but dimmed** until phase 5 gives them
+    something to show.
+35. **`main.rs` allows dead code until phase 5.** Saves, themes and replays have their core
+    functions already (and their tests); their callers come later.
