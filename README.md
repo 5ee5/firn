@@ -263,8 +263,7 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
 - `SFX_DUMP_DIR=/some/dir cargo test --release dump_ -- --ignored` writes every sound effect
   and music stem as a `.wav` to listen to.
 
-`DECISIONS.md` records each choice the brief left open, and `PROGRESS.md` what was built and
-how it was checked.
+`DECISIONS.md` records each choice the brief left open, and why.
 
 ## Project layout
 
