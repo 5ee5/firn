@@ -8,6 +8,7 @@ pub mod game;
 pub mod generate;
 pub mod rng;
 pub mod score;
+pub mod solver;
 
 pub use difficulty::{Difficulty, Spec};
 pub use game::{Action, Game};

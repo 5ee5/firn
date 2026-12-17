@@ -21,9 +21,9 @@ pub enum Difficulty {
 /// A custom board's sides, in cells.
 pub const MIN_SIDE: usize = 6;
 pub const MAX_SIDE: usize = 40;
-/// A custom board has at most this share of its cells mined, in percent: a little over
-/// Expert's 20.6. See docs/GENERATION.md for why there's a limit.
-pub const MAX_DENSITY: usize = 22;
+/// A custom board has at most this share of its cells mined, in percent. Expert has 20.6.
+/// See docs/GENERATION.md for why there's a limit.
+pub const MAX_DENSITY: usize = 25;
 
 impl Spec {
     pub const fn new(width: usize, height: usize, mines: usize) -> Self {
@@ -130,7 +130,7 @@ mod tests {
     fn custom_boards_are_kept_within_limits() {
         assert_eq!(Spec::custom(0, 999, 0), Spec::new(MIN_SIDE, MAX_SIDE, 1));
         let full = Spec::custom(10, 10, 100);
-        assert_eq!(full.mines, 22);
+        assert_eq!(full.mines, 25);
         // Expert's density is allowed at Expert's size.
         assert!(Spec::max_mines(30, 16) >= 99);
     }

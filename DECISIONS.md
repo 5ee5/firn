@@ -42,11 +42,36 @@ came up.
     same.
 16. **Expert turned on its side is the same board transposed.** A seed and a first cell give one
     board; the tall layout shows its rows as columns. (Phase 2 builds on this.)
-17. **Custom boards are 6–40 cells a side with at most 22 % mines.** Expert is 20.6 %. Much
-    denser and a no-guess board stops being findable in reasonable time (see
-    `docs/GENERATION.md`, phase 2).
+17. **Custom boards are 6–40 cells a side with at most 25 % mines.** Expert is 20.6 %. The
+    generator was measured well past that (it still finds 40 × 40 boards at 33 %), but the
+    fallback that guarantees a board is only proven up to 28 % on the smallest boards, and
+    denser boards are mostly a slog. See `docs/GENERATION.md`.
 18. **Stats use 3BV** for board difficulty and 3BV per second for speed. The gallery ranks a
     cleared board by 3BV × 3BV/s, so a harder board and a faster clear both rank higher.
 19. **A replay records only moves that changed something,** each as a kind and a cell. Marks are
     recorded by their result (flag, question, clear), so a replay doesn't depend on the
     question-mark setting.
+
+## Phase 2: solver and generator
+
+20. **The solver uses two rules and nothing else:** what one number says, and what two numbers
+    that share covered cells say together. It doesn't count the mines left on the whole board
+    and never tries a guess to see what follows. So a board "needs no guess" in a strict sense:
+    a player never has to keep the mine counter in mind or think more than two numbers at a
+    time.
+21. **Flags are not trusted by the solver.** Reading a game, it uses open numbers only, since a
+    flag is the player's claim, not a fact.
+22. **A stuck board is repaired, not thrown away.** Drawing boards until one happens to be
+    solvable would take about ten tries for Expert. Instead the board is changed a little where
+    the solver stopped and solved again from the start. Simon Tatham's *Mines* is the known
+    example of the idea; the code here is our own.
+23. **Every board is re-solved from the first sweep after its last change.** A repair can alter
+    numbers the solver had already used, so "it got further" isn't proof. Only a full solve with
+    no change after it is.
+24. **There is a last resort that can't fail:** the mines packed in rows against the far edge. It
+    has never been needed in testing; it's there so that generation provably ends with a solvable
+    board, as Tessera's dealing does.
+25. **Neighbouring first cells often give the same board.** The seed fixes where the mines go
+    among the cells outside the first sweep's clear zone, so moving the first cell by one only
+    changes a board when a mine would have landed in the new zone. That's left as it is: it
+    makes a seed feel like "a board", not one of 81.

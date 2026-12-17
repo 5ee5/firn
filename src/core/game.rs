@@ -469,6 +469,82 @@ mod tests {
         }
     }
 
+    /// Plays `g` from `start` to the end the way the solver does, through the game's own
+    /// moves and seeing only what a player sees. Returns how many moves it took.
+    fn play_by_logic(g: &mut Game, start: usize) -> usize {
+        use crate::core::solver::{Know, View};
+        g.sweep(start);
+        let mut moves = 1;
+        while !g.is_over() {
+            let view = View::of(g).deduce();
+            let safe: Vec<usize> = view.cells(Know::Safe).collect();
+            let mines: Vec<usize> = view
+                .cells(Know::Mine)
+                .filter(|&i| g.cell(i) != Cell::Flagged)
+                .collect();
+            assert!(!safe.is_empty(), "stuck: seed {} from {start}", g.seed);
+            for i in mines {
+                g.mark(i, false);
+                moves += 1;
+            }
+            for i in safe {
+                // An earlier sweep's flood may have opened it already.
+                if g.cell(i) == Cell::Hidden {
+                    g.sweep(i);
+                    moves += 1;
+                }
+            }
+        }
+        moves
+    }
+
+    #[test]
+    fn every_board_can_be_won_by_logic_alone_through_the_game_itself() {
+        let any = Spec::new(12, 10, 28);
+        let mut rng = Rng::new(0xB07);
+        for (difficulty, seeds) in [
+            (Difficulty::Beginner, 120),
+            (Difficulty::Intermediate, 40),
+            (Difficulty::Expert, 12),
+            (Difficulty::Custom, 60),
+            (Difficulty::Daily, 40),
+        ] {
+            for seed in 0..seeds {
+                for tall in [false, true] {
+                    let spec = difficulty.spec(any, tall);
+                    let mut g = Game::new(difficulty, spec, seed);
+                    let start = g.start().unwrap_or_else(|| rng.below(spec.cells()));
+                    play_by_logic(&mut g, start);
+                    assert!(g.is_won(), "{difficulty:?} seed {seed}");
+                    assert_eq!(g.mines_left(), 0);
+                    // And the record of it plays back to the same end.
+                    let mut again = Game::new(difficulty, spec, seed);
+                    assert!(g.moves.iter().all(|&m| again.play(m)));
+                    assert!(again.is_won());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_daily_board_is_the_same_for_everyone() {
+        let spec = Difficulty::Daily.spec(Spec::new(9, 9, 10), false);
+        let seed = crate::core::daily::seed(20_805);
+        let (mut a, mut b) = (
+            Game::new(Difficulty::Daily, spec, seed),
+            Game::new(Difficulty::Daily, spec, seed),
+        );
+        let start = a.start().unwrap();
+        // One of them tries somewhere else first and plants a flag.
+        b.sweep(0);
+        b.mark(3, false);
+        a.sweep(start);
+        b.sweep(start);
+        assert_eq!(a.field(), b.field());
+        let other = Game::new(Difficulty::Daily, spec, crate::core::daily::seed(20_806));
+        assert_ne!(other.seed, a.seed);
+    }
+
     #[test]
     fn sweeping_a_number_opens_only_it() {
         let mut g = small();
