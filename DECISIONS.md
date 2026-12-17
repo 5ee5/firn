@@ -131,3 +131,58 @@ came up.
 43. **`MINES_TOUCH=1` on a desktop makes the mouse a finger** (hold to mark, drag to pan, wheel
     to pinch), and `MINES_TOUCH=2.75` also pretends to that screen density, so with
     `MINES_WINDOW=1080x2400` a screenshot is a phone's screen pixel for pixel.
+
+## Phase 5
+
+44. **A game counts from its first sweep, and one left unfinished counts as lost.** Starting a
+    new lake, going to the title or quitting mid-game ends the streak, so a streak can't be
+    kept by walking away from a bad board. A board never swept counts for nothing.
+45. **Custom boards have their own stats but earn nothing else:** no best time (one number
+    means nothing across every size), no themes, no place in the gallery, no replay. Otherwise
+    a 5 × 5 with one mine would unlock everything.
+46. **Themes are earned by clearing lakes, in a fixed order of effort:** one lake, five, an
+    Intermediate, three daily lakes, three in a row, an Expert, forty. A daily lake counts as
+    an Intermediate (it is one). Progress toward each shows on its tile. `MINES_THEME=n` shows
+    any theme without unlocking it.
+47. **The daily lake can be played again the same day;** the best time kept for it is today's
+    own, and it starts afresh tomorrow. Only the first clear of a day counts toward the
+    "three daily lakes" theme. The day turns at midnight UTC, so it's the same lake for
+    everyone at once (decision 21).
+48. **The gallery and the replays keep the mines themselves, not the seed.** A seed would give
+    a different board if the generator ever changed; the mines can't. A replay is the mines
+    plus the moves, and is checked on loading by playing it through: one that doesn't end in a
+    cleared lake is thrown away.
+49. **One replay per kind of board, the fastest;** the daily lake's is kept for its day only.
+    Watching hurries a long game so it never takes much more than a quarter of a minute (a
+    move every 0.04 to 0.4 seconds), then rests on the cleared lake for three seconds. Any
+    click, tap or key leaves. A watched game is never counted again.
+50. **The gallery hangs the six best lakes, harder boards first and faster clears above
+    slower** (`score::rating`), each drawn in the theme it was cleared in.
+51. **Saves are small text files of `key=value`, written whole to a temporary file, synced
+    and renamed over the old one,** as Tessera's are, in the same places: settings in `save`,
+    records in `progress`, then `gallery` and `replay-<kind>`. Unknown keys are ignored and
+    bad values fall back, so an old or damaged file never stops the game from starting.
+52. **Motion is short and never in the way.** Snow leaves in a wave from the cell swept
+    (0.035 s a ring, capped so a big opening still takes a third of a second); a sprig springs
+    up; the counter rolls to its new number; on thin ice the hole opens, cracks run for half a
+    second and the other holes follow within a second; a cleared lake gets one skater's line.
+    Input is never held back for any of it. There's no screen shake: the cracks do that job
+    and a shaking board is hard to read.
+53. **Reduced motion keeps every change and drops the movement:** things appear in place. It
+    starts from Android's "Remove animations", can be switched on the pause screen (or with
+    V), and `MINES_REDUCED_MOTION=1` or `=0` overrides both for one run.
+54. **Sounds are made when the game starts, from sines, noise and plucked strings:** a broom
+    stroke for a sweep (longer and lower for a wide opening), a pluck for a sprig, a dull knock
+    for a refusal, a crack and a low boom for thin ice, a rising pentatonic figure for a
+    cleared lake, bells for a best time and a new theme. Nothing is loaded from a file.
+55. **The music is one thirty-second loop in A minor pentatonic, 5/4 at 100 beats a minute,
+    in four layers that come in as the lake is swept:** a kantele from the start, a drone at a
+    quarter swept, a frame drum at half, a flute at three-quarters. Pausing drops to the
+    kantele alone; the title plays kantele and drone. Layers fade, never cut, and all four keep
+    playing silently so they stay in step.
+56. **Good news waits for the results card:** the bell for a best time and the one for a new
+    theme sound as the card comes up, not on the last sweep, where the win's own sound is.
+57. **A screenshot's frames are each a sixtieth of a second,** however fast they really go
+    by, so `MINES_SCREENSHOT=shot.png:12:6` always shows the same moment of the same motion.
+    Between its moves the screenshot player lets 1.3 seconds of game time pass, so the clock,
+    the stats and the gallery have something to show.

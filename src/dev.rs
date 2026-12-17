@@ -3,14 +3,16 @@
 //!
 //! - `MINES_SCREENSHOT=shot.png` saves the window as a PNG after a moment and quits.
 //!   `shot.png:12` first plays 12 moves, the way the solver would, and `shot.png:12:5` takes
-//!   the shot 5 frames after the last one (40 by default).
+//!   the shot 5 frames after the last one (40 by default). Each frame counts as a sixtieth
+//!   of a second, so `shot.png:12:6` is a tenth of a second into the last move's motion.
 //! - `MINES_SEED=123` fixes the first board's seed.
 //! - `MINES_WINDOW=540x1100` sets the window's size.
 //! - `MINES_PAUSED=1` pauses before the shot.
 //! - `MINES_DIFFICULTY=expert` starts on that board (see [`Difficulty::key`]), skipping the
 //!   title screen.
 //! - `MINES_LOSE=1` makes the last move a step onto thin ice.
-//! - `MINES_MENU=custom` opens that screen at the start.
+//! - `MINES_MENU=custom` opens that screen at the start (also `themes`, `stats`, `gallery`).
+//! - `MINES_THEME=3` shows the game in that theme, unlocked or not.
 
 use macroquad::prelude::get_screen_data;
 
@@ -67,17 +69,29 @@ impl Shot {
         std::env::var("MINES_MENU").ok()
     }
 
+    /// `MINES_THEME`: a theme to show the game in.
+    pub fn theme() -> Option<usize> {
+        std::env::var("MINES_THEME").ok()?.parse().ok()
+    }
+
     /// Whether there are moves to show, so the title screen should be skipped.
     pub fn plays(&self) -> bool {
         self.moves > 0
     }
 
+    /// Counts a frame. Call once a frame, before `play`.
+    pub fn tick(&mut self) {
+        self.frame += 1;
+    }
+
     /// Plays all but the last move at once, then the last on its own.
     pub fn play(&mut self, game: &mut Game) {
-        self.frame += 1;
         if self.frame == 1 {
             for _ in 1..self.moves {
-                step(game);
+                // A second or so a move, so the clock and the records look lived in.
+                if step(game) {
+                    game.update(1.3);
+                }
             }
         } else if self.frame == SETTLE && self.moves > 0 {
             if flag("MINES_LOSE") {

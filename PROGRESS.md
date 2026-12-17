@@ -7,8 +7,8 @@
 | 2 | Solver, no-guess generator, `docs/GENERATION.md` | done |
 | 3 | Desktop playable: rendering, layout, mouse and keyboard, screens | done |
 | 4 | Touch input and the phone layout | done |
-| 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | next |
-| 6 | Android build, haptics, `linux/install.sh`, README | |
+| 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | done |
+| 6 | Android build, haptics, `linux/install.sh`, README | next |
 
 ## Notes
 
@@ -29,6 +29,17 @@
   tested without a window. Tried under Xvfb with the mouse as a finger (`MINES_TOUCH`), and at
   a phone's size and density. Not yet tried on a real touch screen: that's phase 6, on the
   Android emulator.
+- **Phase 5.** 171 tests. Saves, stats, eight themes, the gallery and replays are in
+  `save.rs` and `progress.rs`; the sounds in `synth.rs`, the music in `music.rs`, the motion in
+  `fx.rs`, all pure and tested without a window or a sound card. Checked by screenshots: the
+  three new pages in both layouts, a sweep's wave and the holes and cracks mid-motion, the
+  results card with a best time and a new theme, several themes, reduced motion. Driven with
+  real input: choosing a theme (and finding it kept on the next start) and watching a replay,
+  which turned up two bugs, both fixed (a crash drawing the counters while watching, and a
+  watched game being counted as a new win). **Not checked by ear:** this machine has no sound
+  card, so the sounds and music have only been measured (levels, lengths, that the loop's ends
+  meet, that every note is in the scale). `SFX_DUMP_DIR=/some/dir cargo test --release dump -- --ignored` writes them
+  as WAV files to listen to.
 - **Tooling.** This machine has no display, so screenshots are taken under Xvfb in a throwaway
   Docker image (`mines-xvfb`, not part of the repo). The Android image is `mines-apk`, built from
   `android/Dockerfile`.

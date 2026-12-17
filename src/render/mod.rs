@@ -5,15 +5,19 @@
 //! - `mod.rs`: text, the shapes everything is built from, the background and the buttons.
 //! - `lake.rs`: the board, cell by cell.
 //! - `screens.rs`: the counters and the cards for the title, pause and results.
+//! - `pages.rs`: the themes, the stats and the gallery.
 
 mod lake;
+mod pages;
 mod screens;
 
 use macroquad::prelude::*;
 
 use crate::camera::Camera;
 use crate::core::{Difficulty, Game, Spec};
+use crate::fx::Fx;
 use crate::layout::Layout;
+use crate::progress::{Keeper, News};
 use crate::theme::{self, alpha, mix, Palette};
 
 pub use screens::RESULTS_DELAY;
@@ -85,6 +89,9 @@ pub fn raster(size: f32) -> (u16, f32) {
 pub enum Screen {
     Title,
     Custom,
+    Themes,
+    Stats,
+    Gallery,
     Play,
 }
 
@@ -119,6 +126,12 @@ pub struct View {
     pub pressing: Option<Vec2>,
     /// How far along a resting finger is to marking the cell under it, 0 to 1.
     pub hold: Option<f32>,
+    /// The time to beat on this kind of board, if there is one.
+    pub best: Option<f32>,
+    /// What the game just over changed: a best time, themes unlocked.
+    pub news: Option<News>,
+    /// A kept game is being played back, not a new one played.
+    pub watching: bool,
 }
 
 // ---------- the renderer ----------
@@ -257,15 +270,28 @@ impl Renderer {
     }
 
     /// One frame.
-    pub fn draw(&self, game: &Game, l: &Layout, cam: &Camera, view: &View) {
+    pub fn draw(
+        &self,
+        game: &Game,
+        l: &Layout,
+        cam: &Camera,
+        view: &View,
+        fx: &Fx,
+        keeper: &Keeper,
+    ) {
         backdrop(l);
         match view.screen {
             Screen::Title => self.draw_title(l, view),
             Screen::Custom => self.draw_custom(l, view),
+            Screen::Themes => self.draw_themes(l, view, fx, keeper),
+            Screen::Stats => self.draw_stats(l, view, keeper),
+            Screen::Gallery => self.draw_gallery(l, view, keeper),
             Screen::Play => {
-                self.draw_lake(game, l, cam, view);
-                self.draw_hud(game, l, view);
-                if game.is_paused() {
+                self.draw_lake(game, l, cam, view, fx);
+                self.draw_hud(game, l, view, fx);
+                if view.watching {
+                    self.draw_watching_hint(game, l, view);
+                } else if game.is_paused() {
                     self.draw_pause(l, view);
                 } else if let Some(t) = game.over_for() {
                     if !view.looking {

@@ -1,0 +1,977 @@
+//! What the warden keeps across games, beside `save` in the data folder:
+//!
+//! - `progress`: for each kind of board the games, wins, streaks, best time and 3BV a
+//!   second; the daily lake's best time today; and the theme the game is shown in. Themes
+//!   are unlocked by what these say, so there's no separate list to keep (or to edit);
+//! - `gallery`: the best finished lakes, each kept as where its mines were;
+//! - `replay-<kind>`: the fastest game of each kind, as its mines and its moves, to watch.
+//!
+//! A game counts once its first cell is swept: won, lost, or given up. Each file is text,
+//! written atomically, and a line that can't be read is skipped, like `save`.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::core::field::Field;
+use crate::core::game::{Move, MoveKind};
+use crate::core::{score, Difficulty, Game, Phase};
+use crate::platform;
+use crate::save::write_atomic;
+use crate::theme::THEMES;
+
+/// How many lakes the gallery keeps: the best by 3BV times 3BV a second.
+pub const GALLERY_SIZE: usize = 6;
+
+/// What each theme asks for, in the order of [`THEMES`].
+pub const GOALS: [&str; 8] = [
+    "Yours from the start",
+    "Clear a lake",
+    "Clear 5 lakes",
+    "Clear an Intermediate lake",
+    "Clear 3 daily lakes",
+    "Clear 3 lakes in a row",
+    "Clear an Expert lake",
+    "Clear 40 lakes",
+];
+
+/// The record for one kind of board.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub games: u32,
+    pub wins: u32,
+    /// Wins in a row, now and at most.
+    pub streak: u32,
+    pub best_streak: u32,
+    /// The fastest win, in seconds.
+    pub best_time: Option<f32>,
+    /// Seconds and 3BV over every win, for the averages.
+    pub win_time: f64,
+    pub win_bv: u64,
+    /// The most 3BV a second in a win.
+    pub best_rate: f32,
+}
+
+impl Tally {
+    /// Wins as a share of games, 0 to 1.
+    pub fn win_share(&self) -> Option<f32> {
+        (self.games > 0).then(|| self.wins as f32 / self.games as f32)
+    }
+
+    pub fn average_time(&self) -> Option<f32> {
+        (self.wins > 0).then(|| (self.win_time / f64::from(self.wins)) as f32)
+    }
+
+    /// 3BV a second over every win: all the work done by all the time taken.
+    pub fn average_rate(&self) -> Option<f32> {
+        (self.win_time > 0.0).then(|| (self.win_bv as f64 / self.win_time) as f32)
+    }
+}
+
+/// How a game ended, as much of it as the records need.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outcome {
+    pub difficulty: Difficulty,
+    pub won: bool,
+    /// Seconds played.
+    pub time: f32,
+    pub bv: u32,
+    /// The day it ended on, in days since 1970 (UTC), as the daily lake counts them.
+    pub day: u64,
+}
+
+impl Outcome {
+    /// The outcome of `game` as it stands: `None` if nothing was swept. A game still going
+    /// is one given up.
+    pub fn of(game: &Game, day: u64) -> Option<Self> {
+        (game.phase != Phase::Ready).then(|| Self {
+            difficulty: game.difficulty,
+            won: game.is_won(),
+            time: game.time,
+            bv: game.three_bv(),
+            day,
+        })
+    }
+}
+
+/// What a game changed that's worth telling the player.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct News {
+    /// A new best time for this kind of board (for the daily lake: for today).
+    pub best: bool,
+    /// The best time before this game, if there was one.
+    pub previous: Option<f32>,
+    /// Themes this game unlocked.
+    pub unlocked: Vec<usize>,
+}
+
+/// Records across every game.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Progress {
+    /// By [`Difficulty::index`].
+    pub tallies: [Tally; 5],
+    /// Wins in a row over every kind but Custom, now and at most.
+    pub streak: u32,
+    pub best_streak: u32,
+    /// How many days' daily lakes have been cleared.
+    pub daily_days: u32,
+    /// The last day the daily lake was cleared, and the best time that day.
+    pub daily_day: Option<u64>,
+    pub daily_time: Option<f32>,
+    /// The theme the game is shown in.
+    pub theme: usize,
+}
+
+impl Progress {
+    pub fn tally(&self, d: Difficulty) -> &Tally {
+        &self.tallies[d.index()]
+    }
+
+    /// Wins that count towards themes: every kind but Custom, which can be made trivial.
+    pub fn wins(&self) -> u32 {
+        Difficulty::ALL
+            .iter()
+            .filter(|&&d| d != Difficulty::Custom)
+            .map(|&d| self.tally(d).wins)
+            .sum()
+    }
+
+    /// How far along theme `i`'s goal is: what's done and what's asked.
+    pub fn toward(&self, i: usize) -> (u32, u32) {
+        use Difficulty::*;
+        let (have, need) = match i {
+            0 => (0, 0),
+            1 => (self.wins(), 1),
+            2 => (self.wins(), 5),
+            // The daily lake is an Intermediate one.
+            3 => (
+                self.tally(Intermediate).wins + self.tally(Expert).wins + self.tally(Daily).wins,
+                1,
+            ),
+            4 => (self.daily_days, 3),
+            5 => (self.best_streak, 3),
+            6 => (self.tally(Expert).wins, 1),
+            _ => (self.wins(), 40),
+        };
+        (have.min(need), need)
+    }
+
+    /// Whether theme `i` may be chosen.
+    pub fn unlocked(&self, i: usize) -> bool {
+        let (have, need) = self.toward(i);
+        i < THEMES.len() && have >= need
+    }
+
+    /// The best time on the daily lake of `day`.
+    pub fn best_today(&self, day: u64) -> Option<f32> {
+        self.daily_time.filter(|_| self.daily_day == Some(day))
+    }
+
+    /// The time to beat on a board of kind `d` played on `day`.
+    pub fn best(&self, d: Difficulty, day: u64) -> Option<f32> {
+        match d {
+            Difficulty::Daily => self.best_today(day),
+            // Custom boards differ too much for one best time to mean anything.
+            Difficulty::Custom => None,
+            _ => self.tally(d).best_time,
+        }
+    }
+
+    /// Counts a game that was begun.
+    pub fn record(&mut self, o: &Outcome) -> News {
+        let before: Vec<bool> = (0..THEMES.len()).map(|i| self.unlocked(i)).collect();
+        let previous = self.best(o.difficulty, o.day);
+        let counts = o.difficulty != Difficulty::Custom;
+        let t = &mut self.tallies[o.difficulty.index()];
+        t.games += 1;
+        if o.won {
+            t.wins += 1;
+            t.streak += 1;
+            t.best_streak = t.best_streak.max(t.streak);
+            t.best_time = Some(t.best_time.map_or(o.time, |b| b.min(o.time)));
+            t.win_time += f64::from(o.time);
+            t.win_bv += u64::from(o.bv);
+            t.best_rate = t.best_rate.max(score::per_second(o.bv, o.time));
+        } else {
+            t.streak = 0;
+        }
+        if counts {
+            self.streak = if o.won { self.streak + 1 } else { 0 };
+            self.best_streak = self.best_streak.max(self.streak);
+        }
+        if o.won && o.difficulty == Difficulty::Daily {
+            if self.daily_day != Some(o.day) {
+                self.daily_days += 1;
+                self.daily_day = Some(o.day);
+                self.daily_time = Some(o.time);
+            } else {
+                self.daily_time = Some(self.daily_time.map_or(o.time, |b| b.min(o.time)));
+            }
+        }
+        News {
+            best: o.won && counts && previous.is_none_or(|b| o.time < b),
+            previous,
+            unlocked: (0..THEMES.len())
+                .filter(|&i| self.unlocked(i) && !before[i])
+                .collect(),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut p = Progress::default();
+        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            let (key, v) = (key.trim(), value.trim());
+            let n = || v.parse::<u64>().ok();
+            let f = || v.parse::<f32>().ok().filter(|x| x.is_finite() && *x >= 0.0);
+            if let Some((kind, what)) = key.split_once('.') {
+                let Some(d) = Difficulty::from_key(kind) else {
+                    continue;
+                };
+                let t = &mut p.tallies[d.index()];
+                match what {
+                    "games" => t.games = n().map_or(t.games, |n| n as u32),
+                    "wins" => t.wins = n().map_or(t.wins, |n| n as u32),
+                    "streak" => t.streak = n().map_or(t.streak, |n| n as u32),
+                    "best_streak" => t.best_streak = n().map_or(t.best_streak, |n| n as u32),
+                    "best_time" => t.best_time = f().or(t.best_time),
+                    "win_time" => {
+                        let secs = v.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0);
+                        t.win_time = secs.unwrap_or(t.win_time);
+                    }
+                    "win_bv" => t.win_bv = n().unwrap_or(t.win_bv),
+                    "best_rate" => t.best_rate = f().unwrap_or(t.best_rate),
+                    _ => {}
+                }
+                continue;
+            }
+            match key {
+                "streak" => p.streak = n().map_or(p.streak, |n| n as u32),
+                "best_streak" => p.best_streak = n().map_or(p.best_streak, |n| n as u32),
+                "daily_days" => p.daily_days = n().map_or(p.daily_days, |n| n as u32),
+                "daily_day" => p.daily_day = n().or(p.daily_day),
+                "daily_time" => p.daily_time = f().or(p.daily_time),
+                "theme" => p.theme = n().map_or(p.theme, |n| n as usize),
+                _ => {}
+            }
+        }
+        // A file can't claim more wins than games, or a theme that isn't earned.
+        for t in &mut p.tallies {
+            t.wins = t.wins.min(t.games);
+        }
+        if !p.unlocked(p.theme) {
+            p.theme = 0;
+        }
+        p
+    }
+
+    pub fn format(&self) -> String {
+        let mut out = String::new();
+        for d in Difficulty::ALL {
+            let (k, t) = (d.key(), self.tally(d));
+            out += &format!(
+                "{k}.games={}\n{k}.wins={}\n{k}.streak={}\n{k}.best_streak={}\n",
+                t.games, t.wins, t.streak, t.best_streak
+            );
+            if let Some(b) = t.best_time {
+                out += &format!("{k}.best_time={b}\n");
+            }
+            out += &format!(
+                "{k}.win_time={}\n{k}.win_bv={}\n{k}.best_rate={}\n",
+                t.win_time, t.win_bv, t.best_rate
+            );
+        }
+        out += &format!(
+            "streak={}\nbest_streak={}\ndaily_days={}\n",
+            self.streak, self.best_streak, self.daily_days
+        );
+        if let (Some(day), Some(time)) = (self.daily_day, self.daily_time) {
+            out += &format!("daily_day={day}\ndaily_time={time}\n");
+        }
+        out + &format!("theme={}\n", self.theme)
+    }
+}
+
+// ---------- mines as text ----------
+
+/// Where the mines are, four cells to a hex digit, row by row.
+fn mines_to_hex(mines: &[bool]) -> String {
+    mines
+        .chunks(4)
+        .map(|c| {
+            let v = c
+                .iter()
+                .enumerate()
+                .fold(0u32, |v, (i, &m)| v | (u32::from(m) << (3 - i)));
+            char::from_digit(v, 16).unwrap_or('0')
+        })
+        .collect()
+}
+
+/// The reverse, for a board of `cells` cells. `None` if the text is for another size.
+fn mines_from_hex(text: &str, cells: usize) -> Option<Vec<bool>> {
+    if text.len() != cells.div_ceil(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(cells + 3);
+    for c in text.chars() {
+        let v = c.to_digit(16)?;
+        out.extend((0..4).map(|i| v & (1 << (3 - i)) != 0));
+    }
+    // Bits past the last cell must be clear.
+    if out[cells..].iter().any(|&m| m) {
+        return None;
+    }
+    out.truncate(cells);
+    Some(out)
+}
+
+fn field_of(width: usize, height: usize, mines: &[bool]) -> Field {
+    let at: Vec<usize> = (0..mines.len()).filter(|&i| mines[i]).collect();
+    Field::new(width, height, &at)
+}
+
+/// A board's size, if it's one a game can have.
+fn size(width: usize, height: usize) -> Option<(usize, usize)> {
+    ((1..=64).contains(&width) && (1..=64).contains(&height)).then_some((width, height))
+}
+
+// ---------- the gallery ----------
+
+/// A cleared lake, as the gallery keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub difficulty: Difficulty,
+    pub width: usize,
+    pub height: usize,
+    /// Seconds it took.
+    pub time: f32,
+    pub bv: u32,
+    /// When it was cleared, in seconds since 1970.
+    pub when: u64,
+    /// The theme it was cleared in, which it's shown in.
+    pub theme: usize,
+    pub mines: Vec<bool>,
+}
+
+impl Picture {
+    /// `None` unless the game was won.
+    pub fn of(game: &Game, theme: usize, when: u64) -> Option<Self> {
+        let field = game.revealed().filter(|_| game.is_won())?;
+        Some(Self {
+            difficulty: game.difficulty,
+            width: field.width(),
+            height: field.height(),
+            time: game.time,
+            bv: game.three_bv(),
+            when,
+            theme,
+            mines: (0..field.len()).map(|i| field.is_mine(i)).collect(),
+        })
+    }
+
+    /// What it hangs by: harder boards and faster clears go higher.
+    pub fn rating(&self) -> f32 {
+        score::rating(self.bv, self.time)
+    }
+
+    pub fn field(&self) -> Field {
+        field_of(self.width, self.height, &self.mines)
+    }
+
+    fn format(&self) -> String {
+        format!(
+            "{} {} {} {} {} {} {} {}",
+            self.difficulty.key(),
+            self.width,
+            self.height,
+            self.time,
+            self.bv,
+            self.when,
+            self.theme,
+            mines_to_hex(&self.mines)
+        )
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let mut parts = line.split_whitespace();
+        let difficulty = Difficulty::from_key(parts.next()?)?;
+        let (width, height) = size(parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)?;
+        let time: f32 = parts.next()?.parse().ok()?;
+        let bv = parts.next()?.parse().ok()?;
+        let when = parts.next()?.parse().ok()?;
+        let theme: usize = parts.next()?.parse().ok()?;
+        let mines = mines_from_hex(parts.next()?, width * height)?;
+        (time.is_finite() && time >= 0.0 && theme < THEMES.len() && parts.next().is_none())
+            .then_some(Self {
+                difficulty,
+                width,
+                height,
+                time,
+                bv,
+                when,
+                theme,
+                mines,
+            })
+    }
+}
+
+/// The best lakes, best first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gallery(pub Vec<Picture>);
+
+impl Gallery {
+    /// Hangs `p` if it's among the best. Returns whether it was kept.
+    pub fn offer(&mut self, p: Picture) -> bool {
+        let at = self.0.partition_point(|q| q.rating() >= p.rating());
+        if at >= GALLERY_SIZE {
+            return false;
+        }
+        self.0.insert(at, p);
+        self.0.truncate(GALLERY_SIZE);
+        true
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut g = Gallery::default();
+        for p in text.lines().filter_map(Picture::parse) {
+            g.offer(p);
+        }
+        g
+    }
+
+    pub fn format(&self) -> String {
+        self.0.iter().map(|p| p.format() + "\n").collect()
+    }
+}
+
+// ---------- replays ----------
+
+/// A won game, to watch again: where its mines were and every move.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Replay {
+    pub difficulty: Difficulty,
+    pub seed: u64,
+    pub width: usize,
+    pub height: usize,
+    /// Seconds it took.
+    pub time: f32,
+    pub mines: Vec<bool>,
+    pub moves: Vec<Move>,
+}
+
+fn kind_letter(k: MoveKind) -> char {
+    match k {
+        MoveKind::Sweep => 's',
+        MoveKind::Chord => 'c',
+        MoveKind::Flag => 'f',
+        MoveKind::Question => 'q',
+        MoveKind::Unmark => 'u',
+    }
+}
+
+fn kind_of(c: char) -> Option<MoveKind> {
+    [
+        MoveKind::Sweep,
+        MoveKind::Chord,
+        MoveKind::Flag,
+        MoveKind::Question,
+        MoveKind::Unmark,
+    ]
+    .into_iter()
+    .find(|&k| kind_letter(k) == c)
+}
+
+impl Replay {
+    /// `None` unless the game was won.
+    pub fn of(game: &Game) -> Option<Self> {
+        let field = game.revealed().filter(|_| game.is_won())?;
+        Some(Self {
+            difficulty: game.difficulty,
+            seed: game.seed,
+            width: field.width(),
+            height: field.height(),
+            time: game.time,
+            mines: (0..field.len()).map(|i| field.is_mine(i)).collect(),
+            moves: game.moves.clone(),
+        })
+    }
+
+    /// The board as it was before the first move.
+    pub fn game(&self) -> Game {
+        let field = field_of(self.width, self.height, &self.mines);
+        Game::on_field(self.difficulty, self.seed, field)
+    }
+
+    /// The replay, if playing it through really does clear the board: a file that was
+    /// edited, or cut short, isn't shown.
+    pub fn checked(self) -> Option<Self> {
+        let mut g = self.game();
+        let sound = self.moves.iter().all(|&m| g.play(m)) && g.is_won();
+        sound.then_some(self)
+    }
+
+    pub fn format(&self) -> String {
+        let moves: Vec<String> = self
+            .moves
+            .iter()
+            .map(|m| format!("{}{}", kind_letter(m.kind), m.cell))
+            .collect();
+        format!(
+            "difficulty={}\nseed={}\nsize={}x{}\ntime={}\nmines={}\nmoves={}\n",
+            self.difficulty.key(),
+            self.seed,
+            self.width,
+            self.height,
+            self.time,
+            mines_to_hex(&self.mines),
+            moves.join(" ")
+        )
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let value = |key: &str| {
+            text.lines()
+                .filter_map(|l| l.split_once('='))
+                .find(|(k, _)| k.trim() == key)
+                .map(|(_, v)| v.trim())
+        };
+        let (w, h) = value("size")?.split_once('x')?;
+        let (width, height) = size(w.parse().ok()?, h.parse().ok()?)?;
+        let time: f32 = value("time")?.parse().ok()?;
+        let moves = value("moves")?
+            .split_whitespace()
+            .map(|m| {
+                let mut chars = m.chars();
+                let kind = kind_of(chars.next()?)?;
+                let cell = chars.as_str().parse().ok()?;
+                Some(Move { kind, cell })
+            })
+            .collect::<Option<Vec<Move>>>()?;
+        (time.is_finite() && time >= 0.0).then_some(Self {
+            difficulty: Difficulty::from_key(value("difficulty")?)?,
+            seed: value("seed")?.parse().ok()?,
+            width,
+            height,
+            time,
+            mines: mines_from_hex(value("mines")?, width * height)?,
+            moves,
+        })
+    }
+}
+
+// ---------- keeping it all ----------
+
+/// Everything kept, and where.
+#[derive(Default)]
+pub struct Keeper {
+    pub progress: Progress,
+    pub gallery: Gallery,
+    /// The fastest game of each kind, by [`Difficulty::index`].
+    replays: [Option<Replay>; 5],
+    /// The data folder. `None` keeps nothing (tests, or a platform with nowhere to write).
+    dir: Option<PathBuf>,
+}
+
+fn replay_file(d: Difficulty) -> String {
+    format!("replay-{}", d.key())
+}
+
+impl Keeper {
+    pub fn load() -> Self {
+        let dir = platform::data_dir();
+        let read = |name: &str| {
+            dir.as_ref()
+                .and_then(|d| fs::read_to_string(d.join(name)).ok())
+        };
+        let replays = Difficulty::ALL.map(|d| {
+            read(&replay_file(d))
+                .and_then(|t| Replay::parse(&t))
+                .filter(|r| r.difficulty == d)
+                .and_then(Replay::checked)
+        });
+        Self {
+            progress: read("progress").map_or_else(Progress::default, |t| Progress::parse(&t)),
+            gallery: read("gallery").map_or_else(Gallery::default, |t| Gallery::parse(&t)),
+            replays,
+            dir,
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        if let Some(dir) = &self.dir {
+            // Failing to save isn't fatal to the game.
+            let _ = write_atomic(&dir.join(name), text.as_bytes());
+        }
+    }
+
+    /// Takes in a game that's over, or given up: `None` if it was never begun. `theme` is
+    /// the one it's shown in, `when` the time now in seconds since 1970.
+    pub fn finish(&mut self, game: &Game, theme: usize, when: u64) -> Option<News> {
+        let outcome = Outcome::of(game, crate::core::daily::day_of(when))?;
+        let news = self.progress.record(&outcome);
+        self.write("progress", &self.progress.format());
+        if let Some(p) = Picture::of(game, theme, when) {
+            if self.gallery.offer(p) {
+                self.write("gallery", &self.gallery.format());
+            }
+        }
+        if news.best {
+            if let Some(r) = Replay::of(game) {
+                self.write(&replay_file(game.difficulty), &r.format());
+                self.replays[game.difficulty.index()] = Some(r);
+            }
+        }
+        Some(news)
+    }
+
+    /// The fastest game of kind `d`, if one is kept. The daily lake's is today's only.
+    pub fn replay(&self, d: Difficulty, day: u64) -> Option<&Replay> {
+        self.replays[d.index()]
+            .as_ref()
+            .filter(|_| d != Difficulty::Daily || self.progress.daily_day == Some(day))
+    }
+
+    /// Chooses the theme, if it's unlocked.
+    pub fn set_theme(&mut self, theme: usize) {
+        if self.progress.unlocked(theme) && theme != self.progress.theme {
+            self.progress.theme = theme;
+            self.write("progress", &self.progress.format());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::solver::{Know, View};
+    use crate::core::{Cell, Spec};
+    use Difficulty::*;
+
+    fn outcome(difficulty: Difficulty, won: bool, time: f32) -> Outcome {
+        Outcome {
+            difficulty,
+            won,
+            time,
+            bv: 30,
+            day: 100,
+        }
+    }
+
+    /// Plays a board to the end by logic alone.
+    fn won(difficulty: Difficulty, seed: u64) -> Game {
+        let spec = difficulty.spec(Spec::custom(8, 8, 8), false);
+        let mut g = Game::new(difficulty, spec, seed);
+        let first = g.start().unwrap_or(spec.cells() / 2);
+        g.sweep(first);
+        g.update(12.5);
+        while !g.is_over() {
+            let view = View::of(&g).deduce();
+            let safe: Vec<usize> = view.cells(Know::Safe).collect();
+            assert!(!safe.is_empty());
+            // Mark one mine on the way, so replays hold more than sweeps.
+            if let Some(m) = view.cells(Know::Mine).find(|&i| g.cell(i) == Cell::Hidden) {
+                g.mark(m, false);
+            }
+            for i in safe {
+                g.sweep(i);
+            }
+        }
+        assert!(g.is_won());
+        g
+    }
+
+    #[test]
+    fn wins_and_losses_are_tallied_by_kind() {
+        let mut p = Progress::default();
+        p.record(&outcome(Beginner, true, 20.0));
+        p.record(&outcome(Beginner, true, 10.0));
+        p.record(&outcome(Beginner, false, 3.0));
+        p.record(&outcome(Expert, false, 50.0));
+        let b = p.tally(Beginner);
+        assert_eq!((b.games, b.wins, b.streak, b.best_streak), (3, 2, 0, 2));
+        assert_eq!(b.best_time, Some(10.0));
+        assert_eq!(b.average_time(), Some(15.0));
+        assert_eq!(b.win_share(), Some(2.0 / 3.0));
+        // 60 3BV in 30 seconds; the best single game was 30 in 10.
+        assert_eq!(b.average_rate(), Some(2.0));
+        assert_eq!(b.best_rate, 3.0);
+        let e = p.tally(Expert);
+        assert_eq!((e.games, e.wins, e.best_time), (1, 0, None));
+        assert_eq!(
+            (e.win_share(), e.average_time(), e.average_rate()),
+            (Some(0.0), None, None)
+        );
+        assert_eq!(p.tally(Intermediate).win_share(), None);
+        assert_eq!((p.wins(), p.streak, p.best_streak), (2, 0, 2));
+    }
+
+    #[test]
+    fn a_new_best_is_news_and_says_what_it_beat() {
+        let mut p = Progress::default();
+        let first = p.record(&outcome(Beginner, true, 20.0));
+        assert!(first.best && first.previous.is_none());
+        let slower = p.record(&outcome(Beginner, true, 25.0));
+        assert!(!slower.best && slower.previous == Some(20.0));
+        let faster = p.record(&outcome(Beginner, true, 15.0));
+        assert!(faster.best && faster.previous == Some(20.0));
+        // A loss, however quick, is no best; nor is another kind's time.
+        assert!(!p.record(&outcome(Beginner, false, 1.0)).best);
+        assert!(p.record(&outcome(Intermediate, true, 90.0)).best);
+        assert_eq!(p.best(Beginner, 100), Some(15.0));
+        assert_eq!(p.best(Expert, 100), None);
+    }
+
+    #[test]
+    fn themes_unlock_at_their_goals() {
+        let mut p = Progress::default();
+        let open = |p: &Progress| (0..8).filter(|&i| p.unlocked(i)).collect::<Vec<_>>();
+        assert_eq!(open(&p), [0]);
+        assert!(!p.unlocked(8));
+        // One win: Blue Hour.
+        assert_eq!(p.record(&outcome(Beginner, true, 9.0)).unlocked, [1]);
+        // A loss breaks the run, so three in a row comes with the fourth win.
+        p.record(&outcome(Beginner, false, 9.0));
+        assert!(p.record(&outcome(Beginner, true, 9.0)).unlocked.is_empty());
+        assert!(p.record(&outcome(Beginner, true, 9.0)).unlocked.is_empty());
+        assert_eq!(p.record(&outcome(Beginner, true, 9.0)).unlocked, [5]);
+        // The fifth win: Rowan.
+        assert_eq!(p.record(&outcome(Beginner, true, 9.0)).unlocked, [2]);
+        assert_eq!(p.toward(7), (5, 40));
+        // Intermediate, then Expert.
+        assert_eq!(p.record(&outcome(Intermediate, true, 99.0)).unlocked, [3]);
+        assert_eq!(p.record(&outcome(Expert, true, 99.0)).unlocked, [6]);
+        for _ in 0..32 {
+            assert!(p.record(&outcome(Beginner, true, 9.0)).unlocked.is_empty());
+        }
+        assert_eq!(p.record(&outcome(Beginner, true, 9.0)).unlocked, [7]);
+        assert_eq!(open(&p), [0, 1, 2, 3, 5, 6, 7]);
+        assert_eq!(p.toward(7), (40, 40));
+    }
+
+    #[test]
+    fn custom_boards_dont_count_towards_themes_or_bests() {
+        let mut p = Progress::default();
+        for _ in 0..50 {
+            let news = p.record(&outcome(Custom, true, 1.0));
+            assert!(!news.best && news.unlocked.is_empty());
+        }
+        assert_eq!((p.wins(), p.best_streak), (0, 0));
+        assert_eq!(p.tally(Custom).wins, 50);
+        assert_eq!(p.best(Custom, 100), None);
+        // Nor does losing one break a run on the others.
+        p.record(&outcome(Beginner, true, 9.0));
+        p.record(&outcome(Custom, false, 1.0));
+        p.record(&outcome(Beginner, true, 9.0));
+        assert_eq!(p.streak, 2);
+    }
+
+    #[test]
+    fn the_daily_lake_counts_days_and_keeps_todays_best() {
+        let mut p = Progress::default();
+        let daily = |day, time| Outcome {
+            day,
+            ..outcome(Daily, true, time)
+        };
+        assert!(p.record(&daily(100, 80.0)).best);
+        // Again the same day: a better time is the day's best, and it's still one day.
+        assert!(!p.record(&daily(100, 90.0)).best);
+        assert!(p.record(&daily(100, 70.0)).best);
+        assert_eq!((p.daily_days, p.best_today(100)), (1, Some(70.0)));
+        // A new day starts over, though the all-time best stays.
+        assert_eq!(p.best_today(101), None);
+        let next = p.record(&daily(101, 95.0));
+        assert!(next.best && next.previous.is_none());
+        assert_eq!((p.daily_days, p.best_today(101)), (2, Some(95.0)));
+        assert_eq!(p.tally(Daily).best_time, Some(70.0));
+        // The third day's lake unlocks Lantern Fair; losing one doesn't count as a day.
+        let lost = Outcome {
+            day: 102,
+            ..outcome(Daily, false, 5.0)
+        };
+        assert!(p.record(&lost).unlocked.is_empty());
+        // (It's also the fifth win of any kind, which is Rowan's goal.)
+        assert_eq!(p.record(&daily(102, 99.0)).unlocked, [2, 4]);
+    }
+
+    #[test]
+    fn progress_round_trips() {
+        let mut p = Progress::default();
+        for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+            p.record(&outcome(d, true, 30.25 + i as f32));
+            p.record(&outcome(d, i % 2 == 0, 12.5));
+        }
+        p.theme = 1;
+        assert_eq!(Progress::parse(&p.format()), p);
+        assert_eq!(
+            Progress::parse(&Progress::default().format()),
+            Progress::default()
+        );
+    }
+
+    #[test]
+    fn a_progress_file_cant_claim_what_wasnt_earned() {
+        let p = Progress::parse("theme=7\nbeginner.games=2\nbeginner.wins=9\nnonsense\nx.y=1\n");
+        assert_eq!(p.theme, 0);
+        assert_eq!(p.tally(Beginner).wins, 2);
+        // Bad numbers are skipped.
+        let p = Progress::parse("beginner.best_time=NaN\nbeginner.games=-4\ndaily_time=inf\n");
+        assert_eq!(p, Progress::default());
+    }
+
+    #[test]
+    fn mines_round_trip_as_hex() {
+        for cells in [1usize, 3, 4, 5, 81, 256, 480] {
+            let mines: Vec<bool> = (0..cells).map(|i| i % 3 == 0 || i % 7 == 2).collect();
+            let hex = mines_to_hex(&mines);
+            assert_eq!(hex.len(), cells.div_ceil(4));
+            assert_eq!(mines_from_hex(&hex, cells), Some(mines));
+        }
+        assert_eq!(mines_to_hex(&[true, false, false, true, true]), "98");
+        // The wrong length, a bad digit, or mines past the edge: not a board.
+        assert_eq!(mines_from_hex("98", 9), None);
+        assert_eq!(mines_from_hex("9g", 5), None);
+        assert_eq!(mines_from_hex("94", 5), None);
+    }
+
+    #[test]
+    fn a_won_game_makes_a_picture_and_a_replay_and_a_lost_one_neither() {
+        let g = won(Beginner, 3);
+        let p = Picture::of(&g, 2, 1_800_000_000).unwrap();
+        assert_eq!((p.width, p.height, p.theme, p.time), (9, 9, 2, 12.5));
+        assert_eq!(p.mines.iter().filter(|&&m| m).count(), 10);
+        assert_eq!(p.bv, score::three_bv(&p.field()));
+        let r = Replay::of(&g).unwrap();
+        assert_eq!(r.moves, g.moves);
+        // Lost, or still going: nothing to keep.
+        let mut lost = Game::new(Beginner, Spec::new(9, 9, 10), 3);
+        lost.sweep(40);
+        assert!(Picture::of(&lost, 0, 0).is_none() && Replay::of(&lost).is_none());
+        let mine = View::of(&lost).deduce().cells(Know::Mine).next().unwrap();
+        lost.sweep(mine);
+        assert!(lost.is_over() && !lost.is_won());
+        assert!(Picture::of(&lost, 0, 0).is_none() && Replay::of(&lost).is_none());
+    }
+
+    #[test]
+    fn replays_round_trip_and_play_back_to_the_same_board() {
+        for (d, seed) in [
+            (Beginner, 1),
+            (Intermediate, 2),
+            (Expert, 3),
+            (Daily, 4),
+            (Custom, 5),
+        ] {
+            let g = won(d, seed);
+            let r = Replay::of(&g).unwrap();
+            let back = Replay::parse(&r.format()).unwrap();
+            assert_eq!(back, r);
+            let r = back.checked().expect("a real game checks out");
+            let mut again = r.game();
+            for &m in &r.moves {
+                assert!(again.play(m));
+            }
+            assert!(again.is_won());
+            for i in 0..g.spec.cells() {
+                assert_eq!(again.cell(i), g.cell(i));
+                assert_eq!(again.number(i), g.number(i));
+            }
+        }
+    }
+
+    #[test]
+    fn a_replay_that_was_tampered_with_isnt_kept() {
+        let r = Replay::of(&won(Beginner, 9)).unwrap();
+        // Cut short: it doesn't clear the board.
+        let mut short = r.clone();
+        short.moves.truncate(r.moves.len() - 1);
+        assert!(short.checked().is_none());
+        // A move that can't be made.
+        let mut odd = r.clone();
+        odd.moves.insert(1, r.moves[0]);
+        assert!(odd.checked().is_none());
+        // The mines moved: the same sweeps now hit one, or leave cells covered.
+        let mut moved = r.clone();
+        moved.mines.rotate_left(1);
+        assert!(moved.checked().is_none());
+        // And text that isn't a replay at all.
+        assert!(Replay::parse("").is_none());
+        assert!(Replay::parse(&r.format().replace("moves=s", "moves=z")).is_none());
+        assert!(Replay::parse(&r.format().replace("size=9x9", "size=9x10")).is_none());
+        assert!(Replay::parse(&r.format().replace("size=9x9", "size=0x0")).is_none());
+    }
+
+    #[test]
+    fn the_gallery_keeps_the_best_in_order() {
+        let base = Picture::of(&won(Beginner, 3), 0, 0).unwrap();
+        let mut g = Gallery::default();
+        for i in 0..10u32 {
+            // Shorter times rate higher.
+            let p = Picture {
+                time: 100.0 - i as f32 * 7.0,
+                when: u64::from(i),
+                ..base.clone()
+            };
+            assert!(g.offer(p));
+        }
+        assert_eq!(g.0.len(), GALLERY_SIZE);
+        let whens: Vec<u64> = g.0.iter().map(|p| p.when).collect();
+        assert_eq!(whens, [9, 8, 7, 6, 5, 4]);
+        // One that doesn't make the cut isn't hung.
+        assert!(!g.offer(Picture {
+            time: 500.0,
+            ..base.clone()
+        }));
+        // And the file reads back the same, skipping lines that aren't pictures.
+        let text = g.format() + "rubbish\nbeginner 9 9 1.0 5 0 0 zz\nbeginner 9 9 1.0 5 0 99 00\n";
+        assert_eq!(Gallery::parse(&text), g);
+    }
+
+    #[test]
+    fn finishing_a_game_updates_everything_at_once() {
+        let mut k = Keeper::default();
+        // Never begun: nothing to count.
+        let fresh = Game::new(Beginner, Spec::new(9, 9, 10), 1);
+        assert!(k.finish(&fresh, 0, 0).is_none());
+        assert_eq!(k.progress, Progress::default());
+
+        let when = 1_800_000_000;
+        let day = crate::core::daily::day_of(when);
+        let g = won(Beginner, 3);
+        let news = k.finish(&g, 0, when).unwrap();
+        assert!(news.best);
+        assert_eq!(news.unlocked, [1]);
+        assert_eq!(k.gallery.0.len(), 1);
+        assert_eq!(k.replay(Beginner, day).map(|r| r.seed), Some(3));
+        assert!(k.replay(Expert, day).is_none());
+
+        // A slower win is hung too but doesn't replace the replay.
+        let mut slow = won(Beginner, 4);
+        slow.time = 99.0;
+        let slow = slow;
+        assert!(!k.finish(&slow, 0, when).unwrap().best);
+        assert_eq!(k.gallery.0.len(), 2);
+        assert_eq!(k.replay(Beginner, day).map(|r| r.seed), Some(3));
+
+        // Given up part-way: a game, not a win, and the run is over.
+        let mut quit = Game::new(Beginner, Spec::new(9, 9, 10), 5);
+        quit.sweep(40);
+        assert!(!quit.is_over());
+        k.finish(&quit, 0, when);
+        let t = k.progress.tally(Beginner);
+        assert_eq!((t.games, t.wins, t.streak), (3, 2, 0));
+
+        // The daily lake's replay is only for its own day.
+        k.finish(&won(Daily, 7), 0, when);
+        assert!(k.replay(Daily, day).is_some());
+        assert!(k.replay(Daily, day + 1).is_none());
+    }
+
+    #[test]
+    fn a_locked_theme_cant_be_chosen() {
+        let mut k = Keeper::default();
+        k.set_theme(3);
+        assert_eq!(k.progress.theme, 0);
+        k.finish(&won(Beginner, 3), 0, 0);
+        k.set_theme(1);
+        assert_eq!(k.progress.theme, 1);
+    }
+}

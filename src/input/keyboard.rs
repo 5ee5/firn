@@ -22,10 +22,14 @@ pub struct Keys {
     /// Zoom in (+1), out (-1), and back to the whole board.
     pub zoom: i32,
     pub zoom_fit: bool,
-    /// A digit 1 to 5 pressed, for choosing on the title screen.
+    /// A digit 1 to 8 pressed, as 0 to 7: for choosing a board or a theme.
     pub digit: Option<usize>,
     /// D: the daily board, from the title screen.
     pub daily: bool,
+    /// G, T and S: the gallery, the themes and the stats, from the title screen.
+    pub gallery: bool,
+    pub themes: bool,
+    pub stats: bool,
 }
 
 /// Seconds a direction key is held before it repeats, and between repeats.
@@ -76,6 +80,9 @@ impl Keyboard {
             KeyCode::Key3,
             KeyCode::Key4,
             KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
         ]
         .iter()
         .position(|&k| is_key_pressed(k));
@@ -95,6 +102,9 @@ impl Keyboard {
             zoom_fit: any(&[KeyCode::Key0, KeyCode::Kp0]),
             digit,
             daily: any(&[KeyCode::D]),
+            gallery: any(&[KeyCode::G]),
+            themes: any(&[KeyCode::T]),
+            stats: any(&[KeyCode::S]),
         }
     }
 }

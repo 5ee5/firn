@@ -9,7 +9,7 @@
 //!
 //! Sizes are in units of `unit`, which follows the screen, so text and buttons scale with it.
 
-use macroquad::math::{vec2, Rect, Vec2};
+use macroquad::math::Rect;
 
 /// Taller than wide by this much switches to the tall layout.
 const TALL_RATIO: f32 = 1.15;
@@ -332,17 +332,80 @@ impl Layout {
         out
     }
 
+    // ---------- pages: themes, stats, the gallery ----------
+
+    /// A page's card: over the whole lake, with a heading, a body, and Back at the foot.
+    pub fn page(&self) -> Rect {
+        let w = self.lake.w.min(self.unit * 46.0);
+        let c = self.lake.center();
+        Rect::new(c.x - w / 2.0, self.lake.y, w, self.lake.h)
+    }
+
+    /// A page's Back button.
+    pub fn page_back(&self) -> Rect {
+        let card = self.page();
+        let pad = self.unit * 1.4;
+        let bh = self.button_h().min(card.h * 0.14);
+        let w = (card.w - 2.0 * pad).min(self.unit * 16.0);
+        Rect::new(card.center().x - w / 2.0, card.bottom() - pad - bh, w, bh)
+    }
+
+    /// What's left of a page between its heading and its Back button.
+    pub fn page_body(&self) -> Rect {
+        let card = self.page();
+        let pad = self.unit * 1.4;
+        let top = self.heading_y(card) + self.unit * 2.6;
+        let bottom = self.page_back().y - self.unit * 0.9;
+        Rect::new(
+            card.x + pad,
+            top,
+            card.w - 2.0 * pad,
+            (bottom - top).max(1.0),
+        )
+    }
+
+    /// `r` cut into `cols` × `rows` equal cells with a gap between, row by row.
+    fn grid(&self, r: Rect, cols: usize, rows: usize) -> Vec<Rect> {
+        let gap = self.unit * 0.7;
+        let w = (r.w - gap * (cols - 1) as f32) / cols as f32;
+        let h = (r.h - gap * (rows - 1) as f32) / rows as f32;
+        (0..cols * rows)
+            .map(|i| {
+                let (x, y) = ((i % cols) as f32, (i / cols) as f32);
+                Rect::new(r.x + x * (w + gap), r.y + y * (h + gap), w, h)
+            })
+            .collect()
+    }
+
+    /// The eight themes' tiles, in order.
+    pub fn theme_tiles(&self) -> Vec<Rect> {
+        let (cols, rows) = if self.tall { (2, 4) } else { (4, 2) };
+        self.grid(self.page_body(), cols, rows)
+    }
+
+    /// The gallery's six frames, best first.
+    pub fn gallery_frames(&self) -> Vec<Rect> {
+        let (cols, rows) = if self.tall { (2, 3) } else { (3, 2) };
+        self.grid(self.page_body(), cols, rows)
+    }
+
+    /// The stats page: a row for each kind of board, and at the end of each a button to
+    /// watch its best game.
+    pub fn stats_rows(&self) -> Vec<(Rect, Rect)> {
+        self.grid(self.page_body(), 1, 5)
+            .into_iter()
+            .map(|row| {
+                let w = (self.unit * 6.5).max(self.tap);
+                let h = row.h.min(self.button_h());
+                let watch = Rect::new(row.right() - w, row.y + (row.h - h) / 2.0, w, h);
+                (row, watch)
+            })
+            .collect()
+    }
+
     /// The baseline for a card's heading.
     pub fn heading_y(&self, card: Rect) -> f32 {
         card.y + self.unit * 3.6
-    }
-
-    /// The middle of the lake.
-    pub fn lake_centre(&self) -> Vec2 {
-        vec2(
-            self.lake.x + self.lake.w / 2.0,
-            self.lake.y + self.lake.h / 2.0,
-        )
     }
 }
 
@@ -473,6 +536,52 @@ mod tests {
             }
             check_card(&l, l.results_card(), &l.results_buttons());
             check_card(&l, l.custom_card(), &l.custom_buttons());
+        }
+    }
+
+    #[test]
+    fn pages_hold_their_tiles_rows_and_back_button() {
+        for l in layouts() {
+            let (page, body, back) = (l.page(), l.page_body(), l.page_back());
+            let at = format!("{}x{}", l.width, l.height);
+            assert!(inside(l.lake, page), "{at}");
+            assert!(inside(page, body) && inside(page, back), "{at}");
+            assert!(
+                l.heading_y(page) < body.y && body.bottom() <= back.y,
+                "{at}"
+            );
+            assert!(body.h > l.unit * 12.0, "{at}: body {}", body.h);
+            let tiles = l.theme_tiles();
+            let frames = l.gallery_frames();
+            let rows = l.stats_rows();
+            assert_eq!((tiles.len(), frames.len(), rows.len()), (8, 6, 5));
+            for set in [&tiles, &frames] {
+                for (i, r) in set.iter().enumerate() {
+                    assert!(inside(body, *r), "{at}");
+                    // Big enough to show a lake in, and to tap.
+                    assert!(r.w > l.unit * 5.0 && r.h > l.unit * 4.0, "{at}: {r:?}");
+                    assert!(r.w >= l.tap && r.h >= l.tap, "{at}");
+                    assert!(set[i + 1..].iter().all(|o| !overlap(*r, *o)), "{at}");
+                }
+            }
+            for (i, (row, watch)) in rows.iter().enumerate() {
+                assert!(inside(body, *row) && inside(*row, *watch), "{at}");
+                // Two lines of small type fit a row, and the button leaves them room.
+                assert!(row.h > l.unit * 2.4, "{at}: row {}", row.h);
+                assert!(watch.w < row.w * 0.4, "{at}");
+                assert!(rows[i + 1..].iter().all(|o| !overlap(*row, o.0)), "{at}");
+            }
+            // A finger can press Back and Watch.
+            if l.tap > 0.0 {
+                assert!(
+                    back.h >= l.tap * 0.99 && back.w >= l.tap,
+                    "{at}: back {back:?}"
+                );
+                assert!(
+                    rows.iter().all(|r| r.1.w >= l.tap && r.1.h >= l.tap * 0.99),
+                    "{at}"
+                );
+            }
         }
     }
 

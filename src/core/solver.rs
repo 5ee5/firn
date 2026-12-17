@@ -136,6 +136,7 @@ impl View {
         self.know[i]
     }
 
+    #[cfg(test)]
     pub fn set(&mut self, i: usize, k: Know) {
         self.know[i] = k;
     }
@@ -222,6 +223,7 @@ impl View {
     ///
     /// This is the plain way to run the rules. [`solve`] reaches the same end faster by only
     /// looking again where something changed.
+    #[cfg(test)]
     pub fn step(&self) -> Option<Step> {
         let cells = 0..self.know.len();
         cells

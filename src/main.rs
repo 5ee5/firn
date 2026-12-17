@@ -1,26 +1,32 @@
 //! Firn: a no-guess Minesweeper on a frozen lake.
 
-// Saves, themes and replays come in phase 5; what waits for them is unused until then.
-#![allow(dead_code)]
-
+mod audio;
 mod camera;
 mod core;
 mod dev;
+mod fx;
 mod input;
 mod layout;
+mod music;
 mod platform;
+mod progress;
 mod render;
+mod save;
+mod synth;
 mod theme;
 
 use macroquad::miniquad::conf::{LinuxBackend, Platform};
 use macroquad::prelude::*;
 
 use crate::camera::{Camera, Zoom};
-use crate::core::rng::Rng;
-use crate::core::{daily, Action, Cell, Difficulty, Game, Phase, Spec};
+use crate::core::game::Move;
+use crate::core::{daily, Action, Cell, Difficulty, Game, Phase};
 use crate::input::{Controls, Kind};
 use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
+use crate::progress::{Keeper, News, Replay};
 use crate::render::{Screen, View};
+use crate::save::Save;
+use crate::synth::Sfx;
 
 /// Barlow, under the SIL Open Font License (see assets/fonts/README.md).
 const BOLD_FONT: &[u8] = include_bytes!("../assets/fonts/Barlow-SemiBold.ttf");
@@ -58,22 +64,39 @@ fn time_seed() -> u64 {
         .unwrap_or(0x5eed)
 }
 
-/// What the player has switched on and off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Settings {
-    muted: bool,
-    music: bool,
-    reduced_motion: bool,
-    vibrate: bool,
-    /// Question marks as a third mark after a flag.
-    questions: bool,
+/// A kept game being played back.
+struct Playback {
+    moves: Vec<Move>,
+    next: usize,
+    /// Seconds until the next move, or after the last, until it's over.
+    wait: f32,
+    /// Seconds between moves.
+    pace: f32,
+    /// How long the game really took, for the clock.
+    time: f32,
+}
+
+impl Playback {
+    /// A long game is hurried, so watching never takes more than a quarter of a minute or so.
+    fn new(r: &Replay) -> Self {
+        Self {
+            moves: r.moves.clone(),
+            next: 0,
+            wait: 0.6,
+            pace: (14.0 / r.moves.len().max(1) as f32).clamp(0.04, 0.4),
+            time: r.time,
+        }
+    }
 }
 
 /// Everything that lasts from frame to frame.
 struct App {
     game: Game,
     screen: Screen,
-    settings: Settings,
+    save: Save,
+    keeper: Keeper,
+    fx: fx::Fx,
+    audio: audio::Audio,
     touch: bool,
     zoom: Zoom,
     /// A board just begun: its zoom is still to be set for the screen it's on.
@@ -86,34 +109,31 @@ struct App {
     /// The Sweep / Mark switch is on Mark.
     marking: bool,
     title_time: f32,
-    /// The difficulty Enter starts.
-    last: Difficulty,
-    custom: Spec,
     /// The seed for the next board, if one is waiting: the first board's, from `MINES_SEED`.
     seed: Option<u64>,
     /// The day the daily board on screen is for.
     day: u64,
     /// A custom-screen button being held, and for how long, so it repeats.
     held: Option<(CustomItem, f32)>,
+    /// Whether the game on screen has been counted, and what it changed.
+    counted: bool,
+    news: Option<News>,
+    watching: Option<Playback>,
+    /// Sounds to play in a moment: the good news comes with the results card.
+    later: Vec<(f32, Sfx)>,
 }
 
 impl App {
-    fn new(touch: bool) -> Self {
-        let custom = Spec::custom(12, 12, 24);
+    fn new(touch: bool, save: Save, keeper: Keeper, audio: audio::Audio) -> Self {
+        let spec = Difficulty::Beginner.spec(save.custom, false);
+        let theme = dev::Shot::theme().unwrap_or(keeper.progress.theme);
         Self {
-            game: Game::new(
-                Difficulty::Beginner,
-                Difficulty::Beginner.spec(custom, false),
-                0,
-            ),
+            game: Game::new(Difficulty::Beginner, spec, 0),
             screen: Screen::Title,
-            settings: Settings {
-                muted: false,
-                music: true,
-                reduced_motion: platform::reduced_motion_default(),
-                vibrate: true,
-                questions: false,
-            },
+            fx: fx::Fx::new(save.reduced_motion, theme),
+            save,
+            keeper,
+            audio,
             touch,
             zoom: Zoom::fit(9, 9),
             fresh: true,
@@ -122,43 +142,96 @@ impl App {
             looking: false,
             marking: false,
             title_time: 0.0,
-            last: Difficulty::Beginner,
-            custom,
             seed: dev::Shot::seed(),
             day: daily::day_of(now()),
             held: None,
+            counted: false,
+            news: None,
+            watching: None,
+            later: Vec::new(),
         }
+    }
+
+    fn store(&self) {
+        // Failing to save isn't fatal to the game.
+        let _ = self.save.store();
+    }
+
+    /// Counts the game on screen, once: when it ends, or when it's left unfinished.
+    fn count(&mut self) {
+        if self.counted || self.watching.is_some() {
+            return;
+        }
+        self.counted = true;
+        self.news = self.keeper.finish(&self.game, self.fx.theme(), now());
+        if let Some(news) = &self.news {
+            if news.best {
+                self.later.push((render::RESULTS_DELAY, Sfx::Best));
+            }
+            if !news.unlocked.is_empty() {
+                self.later.push((render::RESULTS_DELAY + 0.9, Sfx::Unlock));
+            }
+        }
+    }
+
+    /// Puts `game` on screen.
+    fn show(&mut self, game: Game) {
+        // Whatever was being played is over, finished or not.
+        self.count();
+        self.zoom = Zoom::fit(game.spec.width, game.spec.height);
+        self.fx.reset(game.mines_left());
+        self.game = game;
+        self.fresh = true;
+        self.cursor = None;
+        self.looking = false;
+        self.marking = false;
+        self.counted = false;
+        self.news = None;
+        self.watching = None;
+        self.later.clear();
+        self.screen = Screen::Play;
     }
 
     /// Begins a board of `difficulty`, shaped for the screen as it is now.
     fn start(&mut self, difficulty: Difficulty, tall: bool) {
-        let spec = difficulty.spec(self.custom, tall);
+        let spec = difficulty.spec(self.save.custom, tall);
         self.day = daily::day_of(now());
         let seed = match difficulty {
             Difficulty::Daily => daily::seed(self.day),
             _ => self.seed.take().unwrap_or_else(time_seed),
         };
-        self.game = Game::new(difficulty, spec, seed);
-        self.zoom = Zoom::fit(spec.width, spec.height);
-        self.fresh = true;
-        self.cursor = None;
-        self.looking = false;
-        self.marking = false;
-        self.last = difficulty;
-        self.screen = Screen::Play;
+        self.show(Game::new(difficulty, spec, seed));
+        if self.save.difficulty != difficulty {
+            self.save.difficulty = difficulty;
+            self.store();
+        }
     }
 
     /// Another board of the same kind, its seed following from this one's, so a session
     /// replays from its first seed.
     fn again(&mut self, tall: bool) {
-        self.seed = Some(Rng::new(self.game.seed).next_u64());
+        self.seed = Some(self.game.next_seed());
         self.start(self.game.difficulty, tall);
     }
 
-    fn leave_for_title(&mut self) {
-        self.screen = Screen::Title;
+    /// Plays back the best game of kind `d`, if one is kept.
+    fn watch(&mut self, d: Difficulty) {
+        let Some(replay) = self.keeper.replay(d, daily::day_of(now())).cloned() else {
+            return;
+        };
+        self.show(replay.game());
+        self.watching = Some(Playback::new(&replay));
+        // It was counted when it was played.
+        self.counted = true;
+    }
+
+    fn go(&mut self, screen: Screen) {
+        self.count();
+        self.watching = None;
+        self.screen = screen;
         self.title_time = 0.0;
         self.held = None;
+        self.audio.play(Sfx::Button, 0.6);
     }
 
     /// Where the board sits this frame.
@@ -175,7 +248,8 @@ impl App {
             Camera::new(view, cols, rows, zoom, l.largest_cell(), l.closest_cell())
         };
         let mut cam = place(&mut self.zoom);
-        if std::mem::take(&mut self.fresh) && self.touch {
+        // A game being watched is shown whole.
+        if std::mem::take(&mut self.fresh) && self.touch && self.watching.is_none() {
             // On a phone, start close enough to tap surely, over where the board begins.
             self.zoom.level = cam.starting_level(l.comfortable_cell());
             if let Some(i) = self.game.start() {
@@ -188,7 +262,8 @@ impl App {
 
     /// Changes the custom board by one step of `item`.
     fn adjust_custom(&mut self, item: CustomItem) {
-        let (mut w, mut h, mut m) = (self.custom.width, self.custom.height, self.custom.mines);
+        let c = self.save.custom;
+        let (mut w, mut h, mut m) = (c.width, c.height, c.mines);
         let step = |v: &mut usize, more: bool| {
             *v = if more { *v + 1 } else { v.saturating_sub(1) };
         };
@@ -199,7 +274,42 @@ impl App {
             CustomItem::More(_) => step(&mut m, true),
             _ => {}
         }
-        self.custom = Spec::custom(w, h, m);
+        let next = core::Spec::custom(w, h, m);
+        if next != c {
+            self.save.custom = next;
+            self.audio.play(Sfx::Tick, 0.5);
+        }
+    }
+
+    /// Chooses theme `i`, if it's unlocked.
+    fn choose_theme(&mut self, i: usize) {
+        if self.keeper.progress.unlocked(i) {
+            self.keeper.set_theme(i);
+            self.fx.set_theme(i);
+            self.audio.play(Sfx::Mark, 0.7);
+        } else {
+            self.audio.play(Sfx::Refuse, 0.6);
+        }
+    }
+
+    /// One frame of a kept game playing back. Returns false when it's done with.
+    fn play_back(&mut self, dt: f32, leave: bool) -> bool {
+        let Some(p) = self.watching.as_mut() else {
+            return false;
+        };
+        p.wait -= dt;
+        if leave || (p.next >= p.moves.len() && p.wait <= 0.0) {
+            return false;
+        }
+        while p.wait <= 0.0 && p.next < p.moves.len() {
+            self.game.play(p.moves[p.next]);
+            p.next += 1;
+            // The lake is left to be looked at for a while after the last move.
+            p.wait += if p.next == p.moves.len() { 3.0 } else { p.pace };
+        }
+        // The clock shows how far through the real game this is.
+        self.game.time = p.time * p.next as f32 / p.moves.len().max(1) as f32;
+        true
     }
 }
 
@@ -210,20 +320,28 @@ async fn main() {
         regular: load_ttf_font_from_bytes(REGULAR_FONT).ok(),
     });
     let touch = platform::is_touch_device();
-    let mut app = App::new(touch);
-    let mut shot = dev::Shot::from_env();
-    let mut controls = Controls::new();
+    let mut save = Save::load(Save::new(platform::reduced_motion_default()));
     // MINES_REDUCED_MOTION=1 or 0 overrides the setting for this run.
     if let Some(v) = std::env::var_os("MINES_REDUCED_MOTION") {
-        app.settings.reduced_motion = v != "0";
+        save.reduced_motion = v != "0";
     }
+    let audio = audio::Audio::load(save.muted, save.music).await;
+    let mut app = App::new(touch, save, Keeper::load(), audio);
+    let mut shot = dev::Shot::from_env();
+    let mut controls = Controls::new();
     let mut first_frame = true;
 
     // Let us save when the window is closed.
     prevent_quit();
 
     loop {
-        let dt = get_frame_time().min(0.05);
+        // A screenshot's frames are each a sixtieth of a second, however fast they really go by,
+        // so a shot taken so many frames in always shows the same moment.
+        let dt = if shot.is_some() {
+            1.0 / 60.0
+        } else {
+            get_frame_time().min(0.05)
+        };
         let l = Layout::new(
             screen_width(),
             screen_height(),
@@ -236,16 +354,26 @@ async fn main() {
             if wanted.is_some() || shot.as_ref().is_some_and(|s| s.plays()) {
                 app.start(wanted.unwrap_or(Difficulty::Beginner), l.tall);
             }
-            if dev::Shot::menu().as_deref() == Some("custom") {
-                app.screen = Screen::Custom;
+            match dev::Shot::menu().as_deref() {
+                Some("custom") => app.screen = Screen::Custom,
+                Some("themes") => app.screen = Screen::Themes,
+                Some("stats") => app.screen = Screen::Stats,
+                Some("gallery") => app.screen = Screen::Gallery,
+                _ => {}
             }
         }
         // A finger resting on the lake marks; anywhere else it's just a button held down.
-        let on_lake = app.screen == Screen::Play && !app.game.is_paused() && !app.game.is_over();
+        let on_lake = app.screen == Screen::Play
+            && app.watching.is_none()
+            && !app.game.is_paused()
+            && !app.game.is_over();
         controls.poll(dt, on_lake);
-        if controls.went_away() && on_lake && app.game.phase != Phase::Ready {
-            // Switched away from mid-game: the clock stops.
-            app.game.apply(Action::TogglePause);
+        if controls.went_away() {
+            if on_lake && app.game.phase != Phase::Ready {
+                // Switched away from mid-game: the clock stops.
+                app.game.apply(Action::TogglePause);
+            }
+            app.store();
         }
         let mut keys = controls.keys();
         // Android's Back leaves from the title screen; elsewhere it does what Esc does.
@@ -256,6 +384,7 @@ async fn main() {
         }
         let cam = app.camera(&l);
         let pointer = controls.pointer().clone();
+        let today = daily::day_of(now());
 
         match app.screen {
             Screen::Title => {
@@ -274,16 +403,19 @@ async fn main() {
                 ]
                 .into_iter()
                 .enumerate()
-                .find(|&(n, (item, _))| tapped(item) || keys.digit == Some(n))
+                .find(|&(n, (item, _))| tapped(item) || (n < 4 && keys.digit == Some(n)))
                 .map(|(_, (_, d))| d)
                 .or(keys.daily.then_some(Difficulty::Daily))
-                .or(keys.confirm.then_some(app.last));
+                .or(keys.confirm.then_some(app.save.difficulty));
                 match chosen {
-                    Some(Difficulty::Custom) => {
-                        app.screen = Screen::Custom;
-                        app.last = Difficulty::Custom;
+                    Some(Difficulty::Custom) => app.go(Screen::Custom),
+                    Some(d) => {
+                        app.audio.play(Sfx::Button, 0.6);
+                        app.start(d, l.tall);
                     }
-                    Some(d) => app.start(d, l.tall),
+                    None if tapped(TitleItem::Gallery) || keys.gallery => app.go(Screen::Gallery),
+                    None if tapped(TitleItem::Themes) || keys.themes => app.go(Screen::Themes),
+                    None if tapped(TitleItem::Stats) || keys.stats => app.go(Screen::Stats),
                     None => {}
                 }
             }
@@ -295,9 +427,12 @@ async fn main() {
                         .any(|&(i, r)| i == item && controls.tapped_in(r))
                 };
                 if keys.pause || tapped(CustomItem::Back) {
-                    app.leave_for_title();
+                    app.store();
+                    app.go(Screen::Title);
                 } else if keys.confirm || tapped(CustomItem::Play) {
+                    app.audio.play(Sfx::Button, 0.6);
                     app.start(Difficulty::Custom, l.tall);
+                    app.store();
                 } else {
                     // A stepper held down repeats, like a held key.
                     let holding = buttons
@@ -317,6 +452,41 @@ async fn main() {
                     }
                 }
             }
+            Screen::Themes | Screen::Stats | Screen::Gallery => {
+                if keys.pause || controls.tapped_in(l.page_back()) {
+                    app.go(Screen::Title);
+                } else if app.screen == Screen::Themes {
+                    let tapped = l.theme_tiles().iter().position(|&r| controls.tapped_in(r));
+                    if let Some(i) = tapped.or(keys.digit) {
+                        app.choose_theme(i);
+                    }
+                } else if app.screen == Screen::Stats {
+                    let order = [
+                        Difficulty::Beginner,
+                        Difficulty::Intermediate,
+                        Difficulty::Expert,
+                        Difficulty::Daily,
+                        Difficulty::Custom,
+                    ];
+                    let wanted = order
+                        .into_iter()
+                        .zip(l.stats_rows())
+                        .find(|(_, (_, watch))| controls.tapped_in(*watch))
+                        .map(|(d, _)| d);
+                    if let Some(d) = wanted {
+                        app.audio.play(Sfx::Button, 0.6);
+                        app.watch(d);
+                    }
+                }
+            }
+            Screen::Play if app.watching.is_some() => {
+                let leave = keys.pause
+                    || keys.confirm
+                    || pointer.taps.iter().any(|t| t.kind == Kind::Primary);
+                if !app.play_back(dt, leave) {
+                    app.go(Screen::Stats);
+                }
+            }
             Screen::Play => play(&mut app, &controls, &keys, &l, &cam, dt),
         }
 
@@ -328,38 +498,75 @@ async fn main() {
                     .iter()
                     .any(|&(x, r)| x == b && controls.tapped_in(r))
         };
+        let before = app.save;
         if keys.mute || switched(Button::Sound) {
-            app.settings.muted = !app.settings.muted;
+            app.save.muted = !app.save.muted;
         }
         if keys.music || switched(Button::Music) {
-            app.settings.music = !app.settings.music;
+            app.save.music = !app.save.music;
         }
         if keys.motion || switched(Button::Motion) {
-            app.settings.reduced_motion = !app.settings.reduced_motion;
+            app.save.reduced_motion = !app.save.reduced_motion;
         }
         if switched(Button::Vibrate) {
-            app.settings.vibrate = !app.settings.vibrate;
+            app.save.vibrate = !app.save.vibrate;
         }
         if switched(Button::Questions) {
-            app.settings.questions = !app.settings.questions;
+            app.save.questions = !app.save.questions;
+        }
+        if app.save != before {
+            app.audio.muted = app.save.muted;
+            app.audio.music_on = app.save.music;
+            app.fx.set_reduced(app.save.reduced_motion);
+            app.audio.play(Sfx::Button, 0.6);
+            app.store();
         }
 
-        app.game.take_events();
         if let Some(s) = shot.as_mut() {
-            s.play(&mut app.game);
+            s.tick();
+            if app.screen == Screen::Play && app.watching.is_none() {
+                s.play(&mut app.game);
+            }
         }
+        for e in app.game.take_events() {
+            app.fx.handle(&e, &app.game);
+            app.audio.handle(&e);
+        }
+        if app.game.is_over() {
+            app.count();
+        }
+        app.fx.update(dt, app.game.mines_left());
+        for (wait, _) in &mut app.later {
+            *wait -= dt;
+        }
+        let due: Vec<Sfx> = app
+            .later
+            .iter()
+            .filter(|l| l.0 <= 0.0)
+            .map(|l| l.1)
+            .collect();
+        app.later.retain(|l| l.0 > 0.0);
+        for sfx in due {
+            app.audio.play(sfx, 0.8);
+        }
+        let mix = if app.screen == Screen::Play {
+            audio::Audio::game_mix(&app.game)
+        } else {
+            music::TITLE_MIX
+        };
+        app.audio.update_music(dt, mix);
 
         // The board may have changed this frame (a new one, a zoom): place it again to draw.
         let cam = app.camera(&l);
-        let live = app.screen == Screen::Play && !app.game.is_paused();
+        let live = app.screen == Screen::Play && !app.game.is_paused() && app.watching.is_none();
         let view = View {
             screen: app.screen,
             title_time: app.title_time,
-            muted: app.settings.muted,
-            music: app.settings.music,
-            reduced: app.settings.reduced_motion,
-            vibrate: app.settings.vibrate,
-            questions: app.settings.questions,
+            muted: app.save.muted,
+            music: app.save.music,
+            reduced: app.save.reduced_motion,
+            vibrate: app.save.vibrate,
+            questions: app.save.questions,
             touch,
             marking: app.marking,
             cursor: app.cursor.filter(|_| app.keyboard && live),
@@ -372,23 +579,29 @@ async fn main() {
                 .filter(|_| live)
                 .and_then(|p| cam.cell_at(p)),
             looking: app.looking,
-            last: app.last,
-            custom: app.custom,
+            last: app.save.difficulty,
+            custom: app.save.custom,
             today: if app.screen == Screen::Play {
                 app.day
             } else {
-                daily::day_of(now())
+                today
             },
             pressing: pointer.pressing,
             hold: pointer.hold.filter(|_| live),
+            best: app.keeper.progress.best(app.game.difficulty, app.day),
+            news: app.news.clone(),
+            watching: app.watching.is_some(),
         };
-        theme::set(theme::THEMES[0].palette);
-        renderer.draw(&app.game, &l, &cam, &view);
+        theme::set(app.fx.palette());
+        renderer.draw(&app.game, &l, &cam, &view, &app.fx, &app.keeper);
         if shot.as_mut().is_some_and(|s| s.after_frame()) {
             break;
         }
         next_frame().await;
     }
+    // A game left unfinished is still a game played.
+    app.count();
+    app.store();
 }
 
 /// One frame of a game under way: the pointer and the keys on the lake, the pause screen and
@@ -396,7 +609,7 @@ async fn main() {
 fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam: &Camera, dt: f32) {
     let pointer = controls.pointer();
     let (cols, rows) = (cam.cols, cam.rows);
-    let questions = app.settings.questions;
+    let questions = app.save.questions;
 
     if app.game.is_paused() {
         let tapped = |b: Button| {
@@ -409,7 +622,7 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
         } else if keys.restart || tapped(Button::Restart) {
             app.again(l.tall);
         } else if tapped(Button::Title) {
-            app.leave_for_title();
+            app.go(Screen::Title);
         }
         return;
     }
@@ -443,7 +656,7 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
                 app.looking = false;
             }
         } else {
-            let shown = t >= render::RESULTS_DELAY || app.settings.reduced_motion;
+            let shown = t >= render::RESULTS_DELAY || app.save.reduced_motion;
             let tapped = |item: ResultItem| {
                 shown
                     && l.results_buttons()
@@ -451,9 +664,10 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
                         .any(|&(i, r)| i == item && controls.tapped_in(r))
             };
             if keys.restart || keys.confirm || tapped(ResultItem::Again) {
+                app.audio.play(Sfx::Button, 0.6);
                 app.again(l.tall);
             } else if keys.pause || tapped(ResultItem::Title) {
-                app.leave_for_title();
+                app.go(Screen::Title);
             } else if tapped(ResultItem::Look) {
                 app.looking = true;
             }
@@ -471,10 +685,16 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
         return;
     }
     if let Some([sweep, mark]) = l.mode_halves() {
-        if controls.tapped_in(sweep) {
-            app.marking = false;
+        let to = if controls.tapped_in(sweep) {
+            Some(false)
         } else if controls.tapped_in(mark) {
-            app.marking = true;
+            Some(true)
+        } else {
+            None
+        };
+        if let Some(marking) = to.filter(|&m| m != app.marking) {
+            app.marking = marking;
+            app.audio.play(Sfx::Tick, 0.5);
         }
     }
 

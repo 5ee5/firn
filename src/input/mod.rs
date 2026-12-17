@@ -173,11 +173,6 @@ impl Controls {
             .any(|t| t.kind == Kind::Primary && r.contains(t.down) && r.contains(t.up))
     }
 
-    /// A primary tap anywhere.
-    pub fn tapped(&self) -> bool {
-        self.pointer.taps.iter().any(|t| t.kind == Kind::Primary)
-    }
-
     /// Whether the primary press is being held in `r`.
     pub fn pressing_in(&self, r: Rect) -> bool {
         self.pointer.pressing.is_some_and(|p| r.contains(p))

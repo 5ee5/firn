@@ -41,8 +41,6 @@ pub enum Action {
         questions: bool,
     },
     TogglePause,
-    /// A fresh board of the same kind.
-    Restart,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +74,6 @@ pub enum Event {
         planted: Vec<usize>,
     },
     Paused(bool),
-    Restarted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,19 +217,17 @@ impl Game {
             Action::Sweep(i) => self.sweep(i),
             Action::Mark { cell, questions } => self.mark(cell, questions),
             Action::TogglePause => self.toggle_pause(),
-            Action::Restart => self.restart(),
         }
     }
 
-    /// A fresh board of the same kind, seeded from this one's seed, so a session replays from
-    /// its first seed too. The daily board comes back the same.
-    pub fn restart(&mut self) {
-        let seed = match self.difficulty {
+    /// The seed of the board that follows this one: its own again for the daily lake, which is
+    /// the same all day, and otherwise one drawn from this seed, so a whole session replays
+    /// from its first.
+    pub fn next_seed(&self) -> u64 {
+        match self.difficulty {
             Difficulty::Daily => self.seed,
             _ => Rng::new(self.seed).next_u64(),
-        };
-        *self = Self::new(self.difficulty, self.spec, seed);
-        self.events.push(Event::Restarted);
+        }
     }
 
     /// Pauses or resumes. Does nothing once the game is over.
@@ -274,7 +269,9 @@ impl Game {
                         self.events.push(Event::Refused { cell: i });
                         return;
                     }
-                    self.field = Some(generate(self.spec, i, self.seed));
+                    if self.field.is_none() {
+                        self.field = Some(generate(self.spec, i, self.seed));
+                    }
                     self.phase = Phase::Playing;
                 }
                 self.record(MoveKind::Sweep, i);
@@ -413,6 +410,16 @@ impl Game {
             _ => return false,
         }
         self.moves.len() > before
+    }
+
+    /// A game on mines already laid, as a replay or a kept board has them: the first sweep
+    /// lays nothing, and may be anywhere.
+    pub fn on_field(difficulty: Difficulty, seed: u64, field: Field) -> Self {
+        let spec = Spec::new(field.width(), field.height(), field.mine_count());
+        let mut g = Self::new(difficulty, spec, seed);
+        g.field = Some(field);
+        g.start = None;
+        g
     }
 
     /// A game on a field of the test's own making, begun but with nothing open.
@@ -792,16 +799,14 @@ mod tests {
     }
 
     #[test]
-    fn restarting_deals_a_new_board_but_the_daily_comes_back() {
-        let mut g = beginner(5);
-        g.restart();
-        assert_ne!(g.seed, 5);
-        assert_eq!(g.take_events(), [Event::Restarted]);
-        let spec = Spec::new(16, 16, 40);
-        let mut d = Game::new(Difficulty::Daily, spec, 5);
-        let start = d.start();
-        d.restart();
-        assert_eq!((d.seed, d.start()), (5, start));
+    fn the_next_board_is_a_new_one_but_the_daily_comes_back() {
+        let g = beginner(5);
+        assert_ne!(g.next_seed(), 5);
+        // The same every time, so a session replays from its first seed.
+        assert_eq!(g.next_seed(), beginner(5).next_seed());
+        assert_ne!(g.next_seed(), beginner(6).next_seed());
+        let d = Game::new(Difficulty::Daily, Spec::new(16, 16, 40), 5);
+        assert_eq!(d.next_seed(), 5);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::core::daily::format_day;
 use crate::core::{score, Difficulty, Game, Spec};
+use crate::fx::Fx;
 use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
 use crate::theme::alpha;
 
@@ -31,12 +32,12 @@ fn describe(spec: Spec) -> String {
 
 impl Renderer {
     /// A card over the lake: bare ice in a bank of snow.
-    fn card(&self, r: Rect, l: &Layout) {
+    pub(super) fn card(&self, r: Rect, l: &Layout) {
         bank(r, l.unit * 0.6);
     }
 
     /// A card's heading, centred, with an optional smaller line under it.
-    fn heading(&self, card: Rect, text: &str, sub: Option<&str>, l: &Layout) {
+    pub(super) fn heading(&self, card: Rect, text: &str, sub: Option<&str>, l: &Layout) {
         let ty = Type::of(l);
         let p = pal();
         let cx = card.center().x;
@@ -80,11 +81,11 @@ impl Renderer {
 
     // ---------- the counters ----------
 
-    pub(super) fn draw_hud(&self, game: &Game, l: &Layout, view: &View) {
+    pub(super) fn draw_hud(&self, game: &Game, l: &Layout, view: &View, fx: &Fx) {
         let ty = Type::of(l);
         let p = pal();
         let h = l.hud;
-        let left = game.mines_left().to_string();
+        let left = fx.mines_left().to_string();
         let time = format_time(game.time);
         let big = l.unit * 2.5;
         if l.tall {
@@ -97,6 +98,12 @@ impl Renderer {
             // Centred between the counter and the pause button when there's room.
             let cx = (h.x + l.pause.x) / 2.0;
             self.figures(&time, cx - w / 2.0, base, big, p.ink);
+            if let Some(best) = view.best {
+                let label = format!("best {}", format_time_exact(best));
+                let soft = alpha(p.ink, 0.75);
+                let y = base + ty.small * 1.15;
+                self.text_centered(&label, cx, y, ty.small, w * 1.6, Weight::Regular, soft);
+            }
         } else {
             let fit = |text: &str, y: f32, size: f32, w: Weight, c: Color| {
                 self.text_fitted(text, h.x, y, size, h.w, w, c);
@@ -123,9 +130,15 @@ impl Renderer {
             y += l.unit * 3.6;
             self.figures(&time, h.x, y, big, p.ink);
             y += ty.small * 1.5;
-            fit("time", y, ty.small, Weight::Regular, soft);
+            let label = match view.best {
+                Some(best) => format!("time · best {}", format_time_exact(best)),
+                None => "time".to_owned(),
+            };
+            fit(&label, y, ty.small, Weight::Regular, soft);
 
-            let lines: &[&str] = if game.start().is_some() {
+            let lines: &[&str] = if view.watching {
+                &[]
+            } else if game.start().is_some() {
                 &[
                     "Begin at the lit patch:",
                     "it's the same lake for",
@@ -149,11 +162,14 @@ impl Renderer {
                 ]
             };
             let top = l.mode.map_or(l.pause.y, |m| m.y);
-            let mut y = top - l.unit * 1.2 - (lines.len() - 1) as f32 * ty.small * 1.35;
+            let mut y = top - l.unit * 1.2 - lines.len().saturating_sub(1) as f32 * ty.small * 1.35;
             for line in lines {
                 fit(line, y, ty.small, Weight::Regular, soft);
                 y += ty.small * 1.35;
             }
+        }
+        if view.watching {
+            return;
         }
         if !game.is_over() {
             self.pause_button(l, game.is_paused(), view);
@@ -287,9 +303,9 @@ impl Renderer {
                     let spec = d.spec(any, l.tall);
                     self.button_two(r, d.name(), &describe(spec), face, 1.0, l, view)
                 }
-                (TitleItem::Gallery, _) => self.button(r, "Gallery", Face::Snow, 0.4, l, view),
-                (TitleItem::Themes, _) => self.button(r, "Themes", Face::Snow, 0.4, l, view),
-                _ => self.button(r, "Stats", Face::Snow, 0.4, l, view),
+                (TitleItem::Gallery, _) => self.button(r, "Gallery", Face::Snow, 1.0, l, view),
+                (TitleItem::Themes, _) => self.button(r, "Themes", Face::Snow, 1.0, l, view),
+                _ => self.button(r, "Stats", Face::Snow, 1.0, l, view),
             }
         }
         if !l.tall {
@@ -313,6 +329,7 @@ impl Renderer {
                 for line in [
                     "1 to 4  Choose a lake",
                     "D  Daily",
+                    "G T S  Gallery, themes, stats",
                     "Enter  Play the lit one",
                     "M  Sound",
                     "N  Music",
@@ -422,7 +439,8 @@ impl Renderer {
         };
         self.heading(card, heading, Some(&sub), l);
         let bv = game.three_bv();
-        let rows: Vec<(&str, String)> = if won {
+        let news = view.news.as_ref();
+        let mut rows: Vec<(&str, String)> = if won {
             vec![
                 ("Time", format_time_exact(game.time)),
                 ("3BV", bv.to_string()),
@@ -436,10 +454,31 @@ impl Renderer {
             vec![
                 ("Swept", format!("{:.0} %", (game.swept() * 100.0).floor())),
                 ("Time", format_time_exact(game.time)),
-                ("3BV", bv.to_string()),
                 ("Moves", game.moves.len().to_string()),
             ]
         };
+        // The time to beat, or that it was beaten.
+        let best = if news.is_some_and(|n| n.best) {
+            Some(match news.and_then(|n| n.previous) {
+                Some(was) => format!("New! It was {}", format_time_exact(was)),
+                None => "The first".to_owned(),
+            })
+        } else {
+            view.best.map(format_time_exact)
+        };
+        if let Some(best) = best {
+            rows.insert(1, ("Best", best));
+        }
+        if let Some(&theme) = news.and_then(|n| n.unlocked.first()) {
+            let more = news.map_or(0, |n| n.unlocked.len() - 1);
+            let name = crate::theme::THEMES[theme].name;
+            let text = if more > 0 {
+                format!("{name} and {more} more")
+            } else {
+                name.to_owned()
+            };
+            rows.push(("New theme", text));
+        }
         let top = l.heading_y(card) + l.unit * 2.6;
         self.rows(card, top, &rows[..rows.len().min(Layout::RESULT_LINES)], l);
         for (item, r) in l.results_buttons() {
@@ -450,6 +489,52 @@ impl Renderer {
                 (ResultItem::Title, _) => ("Title", Face::Snow),
             };
             self.button(r, label, face, 1.0, l, view);
+        }
+    }
+
+    /// While a kept game plays back: what it is, and how to leave.
+    pub(super) fn draw_watching_hint(&self, game: &Game, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let what = format!("The best {} lake", game.difficulty.name());
+        let leave = if view.touch {
+            "Tap to leave"
+        } else {
+            "Click or Esc to leave"
+        };
+        if l.tall {
+            let r = l.mode.unwrap_or(Rect::new(
+                l.hud.x,
+                l.lake.bottom() - ty.body * 3.0,
+                l.hud.w,
+                ty.body * 3.0,
+            ));
+            let cx = l.width / 2.0;
+            let y = r.center().y;
+            let ink = if l.mode.is_some() { p.ink } else { p.frost };
+            self.text_centered(&what, cx, y, ty.body, l.width * 0.9, Weight::Bold, ink);
+            self.text_centered(
+                leave,
+                cx,
+                y + ty.small * 1.4,
+                ty.small,
+                l.width * 0.9,
+                Weight::Regular,
+                alpha(ink, 0.8),
+            );
+        } else {
+            let h = l.hud;
+            let y = h.bottom() - ty.small * 1.8;
+            self.text_fitted(&what, h.x, y, ty.body, h.w, Weight::Bold, p.ink);
+            self.text_fitted(
+                leave,
+                h.x,
+                y + ty.small * 1.4,
+                ty.small,
+                h.w,
+                Weight::Regular,
+                alpha(p.ink, 0.8),
+            );
         }
     }
 

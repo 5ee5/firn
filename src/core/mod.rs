@@ -11,4 +11,4 @@ pub mod score;
 pub mod solver;
 
 pub use difficulty::{Difficulty, Spec};
-pub use game::{Action, Cell, Game, Phase};
+pub use game::{Action, Cell, Event, Game, Phase};

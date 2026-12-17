@@ -7,6 +7,7 @@ use super::{bank, cut_corners, fan, hash, pal, sprig, Renderer, View, Weight};
 use crate::camera::Camera;
 use crate::core::field::neighbours;
 use crate::core::{Cell, Game, Phase};
+use crate::fx::Fx;
 use crate::layout::Layout;
 use crate::theme::{alpha, mix};
 
@@ -36,9 +37,24 @@ fn seed(cols: usize, i: usize) -> (i32, i32) {
 /// A pad of snow on a covered cell: its shadowed side showing along the right and the
 /// bottom, its corners softened each a little differently.
 pub fn snow_pad(p: Vec2, s: f32, seed: (i32, i32), tint: Option<(Color, f32)>) {
+    snow_left(p, s, seed, tint, 1.0);
+}
+
+/// A pad of snow with only `left` of it still there, 1 to 0: it thins and draws in as the
+/// broom takes it.
+fn snow_left(p: Vec2, s: f32, seed: (i32, i32), tint: Option<(Color, f32)>, left: f32) {
     let pl = pal();
-    draw_rectangle(p.x, p.y, s, s, pl.snow_shade);
-    let (near, far) = (s * 0.025, s * 0.1);
+    let whole = left >= 1.0;
+    // Swept from the edges in: what's left sits in the middle of the cell.
+    let (p, s0, s) = (
+        p + Vec2::splat(s * (1.0 - left) * 0.3),
+        s,
+        s * (0.4 + 0.6 * left),
+    );
+    if whole {
+        draw_rectangle(p.x, p.y, s, s, pl.snow_shade);
+    }
+    let (near, far) = (s0 * 0.025, s0 * 0.1 * left);
     let top = Rect::new(p.x + near, p.y + near, s - near - far, s - near - far);
     let cut = |k: u32| s * (0.1 + 0.1 * hash(seed.0, seed.1, k));
     let mut face = pl.snow;
@@ -48,10 +64,10 @@ pub fn snow_pad(p: Vec2, s: f32, seed: (i32, i32), tint: Option<(Color, f32)>) {
     fan(
         top.center(),
         &cut_corners(top, [cut(1), cut(2), cut(3), cut(4)]),
-        face,
+        alpha(face, left.min(1.0).powf(0.6)),
     );
     // A dimple or two, so a field of snow isn't a grid of blanks.
-    if s > 14.0 {
+    if whole && s > 14.0 {
         let at = p + vec2(
             0.25 + 0.4 * hash(seed.0, seed.1, 6),
             0.3 + 0.35 * hash(seed.0, seed.1, 7),
@@ -169,6 +185,37 @@ pub fn cracks(c: Vec2, s: f32, reach: f32, seed: (i32, i32), grown: f32) {
     }
 }
 
+/// The line a skater leaves across a cleared lake: one long easy curve with a loop in it,
+/// drawn as far as `t` (0 to 1) of the way. Each lake's is its own.
+fn skate_line(board: Rect, s: f32, seed: u64, t: f32) {
+    let pl = pal();
+    let k = (seed % 997) as i32;
+    let (phase, lean) = (hash(k, 1, 60) * 6.0, 0.6 + 0.8 * hash(k, 2, 61));
+    let at = |u: f32| {
+        // Across the lake, swinging up and down, with one loop two-thirds of the way.
+        let x = board.x + board.w * (0.04 + 0.92 * u);
+        let swing = (u * std::f32::consts::TAU * lean + phase).sin() * 0.3;
+        let turn = ((u - 0.66) / 0.09).clamp(-1.0, 1.0) * std::f32::consts::PI;
+        let r = board.h.min(board.w) * 0.09 * (1.0 - (turn / std::f32::consts::PI).abs());
+        vec2(
+            x + r * turn.sin(),
+            board.y + board.h * (0.5 + swing) - r * (1.0 + turn.cos()) * 0.5,
+        )
+    };
+    let steps = 120;
+    let w = (s * 0.05).max(1.5);
+    let upto = (t.clamp(0.0, 1.0) * steps as f32) as usize;
+    for i in 0..upto {
+        let (a, b) = (
+            at(i as f32 / steps as f32),
+            at((i + 1) as f32 / steps as f32),
+        );
+        // The blade bites and lifts: the line is a little uneven.
+        let bite = 0.35 + 0.25 * hash(i as i32, k, 62);
+        draw_line(a.x, a.y, b.x, b.y, w, alpha(pl.frost, bite));
+    }
+}
+
 /// A cross through a sprig that marked sound ice.
 fn cross(p: Vec2, s: f32) {
     let pl = pal();
@@ -183,7 +230,7 @@ fn cross(p: Vec2, s: f32) {
 
 impl Renderer {
     /// A number scored into the ice at `p`.
-    fn number(&self, n: u8, p: Vec2, s: f32) {
+    pub(super) fn number(&self, n: u8, p: Vec2, s: f32) {
         if n == 0 {
             return;
         }
@@ -216,7 +263,7 @@ impl Renderer {
         );
     }
 
-    pub(super) fn draw_lake(&self, game: &Game, l: &Layout, cam: &Camera, view: &View) {
+    pub(super) fn draw_lake(&self, game: &Game, l: &Layout, cam: &Camera, view: &View, fx: &Fx) {
         let pl = pal();
         // The bank frames what shows of the lake, and nothing on the ice reaches past it: not
         // a crack, not half a cell when zoomed in.
@@ -230,15 +277,22 @@ impl Renderer {
         // Paused, the whole lake is under snow: no studying it with the clock stopped.
         let paused = game.is_paused();
         // A mine nobody marked shows as a hole once the game is lost.
-        let holed =
-            |i: usize| lost && game.cell(i) != Cell::Flagged && under.is_some_and(|f| f.is_mine(i));
+        // It stays under its snow until its turn comes to open.
+        let holed = |i: usize| {
+            lost && game.cell(i) != Cell::Flagged
+                && under.is_some_and(|f| f.is_mine(i))
+                && fx.hole(i) > 0.0
+        };
         let snowy = |i: usize| paused || (game.cell(i) != Cell::Open && !holed(i));
+        // For the shadow snow throws on the ice beside it: a cell half swept still throws one.
+        let stands = |i: usize| snowy(i) || fx.cover(i) > 0.5;
         // The cells a press on a number would sweep: shown pressed, as the classic game does.
         let chord_of = view.pressed.filter(|&i| game.cell(i) == Cell::Open);
         let in_chord =
             |i: usize| chord_of.is_some_and(|c| neighbours(cam.cols, cam.rows, c).any(|j| j == i));
         let mut holes = Vec::new();
         let mut numbers = Vec::new();
+        let mut sweeping = Vec::new();
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = y * cols + x;
@@ -249,8 +303,12 @@ impl Renderer {
                         && !game.is_over()
                         && game.cell(i) != Cell::Flagged
                         && (view.pressed == Some(i) || in_chord(i));
+                    let flash = fx.flash(i);
                     let tint = if pressed {
                         Some((pl.snow_shade, 0.75))
+                    } else if flash > 0.0 && !paused {
+                        // A number that can't be swept round yet points at what's in the way.
+                        Some((pl.ribbon, 0.4 * flash))
                     } else if view.hover == Some(i) && !paused && !game.is_over() {
                         Some((pl.lamp, 0.22))
                     } else {
@@ -270,8 +328,13 @@ impl Renderer {
                     }
                     match game.cell(i) {
                         Cell::Flagged => {
-                            sprig(p, s, sd, 1.0);
-                            if lost && under.is_some_and(|f| !f.is_mine(i)) {
+                            // It springs up from where it stands in the snow.
+                            let k = fx.sprig(i);
+                            if k > 0.0 {
+                                let foot = p + vec2(s * (1.0 - k) / 2.0, s * (1.0 - k) * 0.9);
+                                sprig(foot, s * k, sd, 1.0);
+                            }
+                            if lost && under.is_some_and(|f| !f.is_mine(i)) && fx.cracks() >= 1.0 {
                                 cross(p, s);
                             }
                         }
@@ -285,28 +348,41 @@ impl Renderer {
                         draw_circle(c.x, c.y, s * 0.09, pl.lamp);
                     }
                 } else {
-                    let above = y > 0 && snowy(i - cols);
-                    let left = x > 0 && snowy(i - 1);
+                    let above = y > 0 && stands(i - cols);
+                    let left = x > 0 && stands(i - 1);
                     ice(p, s, sd, game.number(i) == Some(0), above, left);
                     if holed(i) {
                         holes.push(i);
                     } else if let Some(n) = game.number(i) {
                         numbers.push((n, p));
                     }
+                    let cover = fx.cover(i);
+                    if cover > 0.0 {
+                        sweeping.push((p, sd, cover));
+                    }
                 }
             }
         }
-        // The cracks run under the numbers, which must stay readable, and the holes go over
-        // everything else on the ice.
+        // The cracks and the skater's line run under the numbers, which must stay readable;
+        // snow still being swept lies over them; and the holes go over everything else.
         for &i in holes.iter().filter(|&&i| game.was_hit(i)) {
             let c = cam.cell_pos(i) + Vec2::splat(s / 2.0);
-            cracks(c, s, s * 3.2, seed(cols, i), 1.0);
+            cracks(c, s, s * 3.2, seed(cols, i), fx.cracks());
+        }
+        if let Some(t) = fx.skate().filter(|_| !paused) {
+            skate_line(cam.board(), s, game.seed, t);
         }
         for (n, p) in numbers {
             self.number(n, p, s);
         }
+        for (p, sd, cover) in sweeping {
+            snow_left(p, s, sd, None, cover);
+        }
         for &i in &holes {
-            hole(cam.cell_pos(i), s, seed(cols, i), game.was_hit(i), 1.0);
+            // It opens from its middle.
+            let k = fx.hole(i);
+            let p = cam.cell_pos(i) + Vec2::splat(s * (1.0 - k) / 2.0);
+            hole(p, s * k, seed(cols, i), game.was_hit(i), k.min(1.0));
         }
         if let Some(i) = view.cursor.filter(|_| !paused) {
             // The keyboard's cursor: a lamp-lit frame.
