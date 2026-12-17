@@ -5,6 +5,7 @@ mod camera;
 mod core;
 mod dev;
 mod fx;
+mod haptics;
 mod input;
 mod layout;
 mod music;
@@ -39,10 +40,12 @@ fn window_conf() -> Conf {
         window_width,
         window_height,
         high_dpi: true,
-        sample_count: 4,
+        sample_count: platform::sample_count(),
         window_resizable: true,
         platform: Platform {
             linux_backend: LinuxBackend::X11WithWaylandFallback,
+            // What linux/mines.desktop names, so the desktop gives the window its icon.
+            linux_wm_class: "mines",
             ..Default::default()
         },
         ..Default::default()
@@ -97,6 +100,7 @@ struct App {
     keeper: Keeper,
     fx: fx::Fx,
     audio: audio::Audio,
+    haptics: haptics::Haptics,
     touch: bool,
     zoom: Zoom,
     /// A board just begun: its zoom is still to be set for the screen it's on.
@@ -131,6 +135,7 @@ impl App {
             game: Game::new(Difficulty::Beginner, spec, 0),
             screen: Screen::Title,
             fx: fx::Fx::new(save.reduced_motion, theme),
+            haptics: haptics::Haptics::new(save.vibrate),
             save,
             keeper,
             audio,
@@ -325,8 +330,17 @@ async fn main() {
     if let Some(v) = std::env::var_os("MINES_REDUCED_MOTION") {
         save.reduced_motion = v != "0";
     }
+    let keeper = Keeper::load();
+    // Making the effects takes a moment, longer on a phone: show the sky meanwhile, not black.
+    let sky = theme::THEMES[keeper.progress.theme.min(theme::THEMES.len() - 1)]
+        .palette
+        .sky;
+    for _ in 0..2 {
+        clear_background(sky);
+        next_frame().await;
+    }
     let audio = audio::Audio::load(save.muted, save.music).await;
-    let mut app = App::new(touch, save, Keeper::load(), audio);
+    let mut app = App::new(touch, save, keeper, audio);
     let mut shot = dev::Shot::from_env();
     let mut controls = Controls::new();
     let mut first_frame = true;
@@ -337,10 +351,14 @@ async fn main() {
     loop {
         // A screenshot's frames are each a sixtieth of a second, however fast they really go by,
         // so a shot taken so many frames in always shows the same moment.
-        let dt = if shot.is_some() {
-            1.0 / 60.0
+        //
+        // Motion never takes a bigger step than a twentieth of a second, so a slow frame
+        // doesn't make things jump. The game's clock keeps real time all the same (up to a
+        // second a frame): a slow phone mustn't mean a flattering time.
+        let (dt, tick) = if shot.is_some() {
+            (1.0 / 60.0, 1.0 / 60.0)
         } else {
-            get_frame_time().min(0.05)
+            (get_frame_time().min(0.05), get_frame_time().min(1.0))
         };
         let l = Layout::new(
             screen_width(),
@@ -487,7 +505,7 @@ async fn main() {
                     app.go(Screen::Stats);
                 }
             }
-            Screen::Play => play(&mut app, &controls, &keys, &l, &cam, dt),
+            Screen::Play => play(&mut app, &controls, &keys, &l, &cam, tick),
         }
 
         // Settings, from keys anywhere or the pause screen's buttons.
@@ -510,6 +528,9 @@ async fn main() {
         }
         if switched(Button::Vibrate) {
             app.save.vibrate = !app.save.vibrate;
+            app.haptics.on = app.save.vibrate;
+            // Switching it on is felt at once.
+            app.haptics.queue(haptics::Buzz::Click);
         }
         if switched(Button::Questions) {
             app.save.questions = !app.save.questions;
@@ -531,7 +552,12 @@ async fn main() {
         for e in app.game.take_events() {
             app.fx.handle(&e, &app.game);
             app.audio.handle(&e);
+            // A game being watched is seen and heard, not felt.
+            if app.watching.is_none() {
+                app.haptics.handle(&e);
+            }
         }
+        app.haptics.flush();
         if app.game.is_over() {
             app.count();
         }
@@ -554,6 +580,7 @@ async fn main() {
         } else {
             music::TITLE_MIX
         };
+        app.audio.take_music().await;
         app.audio.update_music(dt, mix);
 
         // The board may have changed this frame (a new one, a zoom): place it again to draw.
@@ -605,7 +632,7 @@ async fn main() {
 }
 
 /// One frame of a game under way: the pointer and the keys on the lake, the pause screen and
-/// the results.
+/// the results. `dt` is the real time since the last frame, for the clock.
 fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam: &Camera, dt: f32) {
     let pointer = controls.pointer();
     let (cols, rows) = (cam.cols, cam.rows);

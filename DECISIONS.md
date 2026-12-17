@@ -172,9 +172,10 @@ came up.
     starts from Android's "Remove animations", can be switched on the pause screen (or with
     V), and `MINES_REDUCED_MOTION=1` or `=0` overrides both for one run.
 54. **Sounds are made when the game starts, from sines, noise and plucked strings:** a broom
-    stroke for a sweep (longer and lower for a wide opening), a pluck for a sprig, a dull knock
-    for a refusal, a crack and a low boom for thin ice, a rising pentatonic figure for a
-    cleared lake, bells for a best time and a new theme. Nothing is loaded from a file.
+    stroke with the ice singing under it for a sweep (longer and lower for a wide opening), a
+    crunch and a wooden knock for a sprig, a dull thud for a refusal, a crack and a long low
+    boom for thin ice, a run up the kantele for a cleared lake, plucked notes and bells for a
+    best time and a new theme. Nothing is loaded from a file.
 55. **The music is one thirty-second loop in A minor pentatonic, 5/4 at 100 beats a minute,
     in four layers that come in as the lake is swept:** a kantele from the start, a drone at a
     quarter swept, a frame drum at half, a flute at three-quarters. Pausing drops to the
@@ -186,3 +187,31 @@ came up.
     by, so `MINES_SCREENSHOT=shot.png:12:6` always shows the same moment of the same motion.
     Between its moves the screenshot player lets 1.3 seconds of game time pass, so the clock,
     the stats and the gallery have something to show.
+
+## Phase 6
+
+58. **The phone buzzes for marks and endings, not for sweeps:** a tick when a sprig goes in
+    or comes out (so a long press is felt the moment it marks, finger still down), a firm
+    click for a cleared lake, a double click for thin ice. Sweeping is most of the game, and
+    a phone that buzzes at every tap gets its vibration switched off. A game being watched
+    isn't felt at all.
+59. **Smooth edges (4 samples a pixel) are asked for on Android only when the GPU has them.**
+    miniquad stops dead if the framebuffer it asks for doesn't exist, and software renderers
+    such as the emulator's have none. `platform.rs` asks EGL first, with miniquad's own list
+    of wants, and falls back to one sample: rough edges beat no game. Found by the first
+    launch on the emulator, which was a black screen.
+60. **The music is made on other threads after the game is on screen,** one thread a layer,
+    and comes in when it's ready; only the effects are made before the first frame. Made up
+    front it cost about 40 seconds of blank screen on the emulator (ARM code translated on
+    x86, so far slower than any phone, but a phone would still have waited seconds). Now the
+    title is up in about 4 seconds there.
+61. **The clock keeps real time even when frames are slow.** Motion takes steps of at most a
+    twentieth of a second so a slow frame doesn't make things jump, but the game's clock
+    takes the frame's real length (up to a second): otherwise a slow phone would give
+    flattering times. Also found on the emulator, where the clock ran at a third of the speed.
+62. **The window's class is `mines`,** the name in `linux/mines.desktop`, so the desktop
+    shows the installed icon for the running game. The icon is the launcher's SVG, used as
+    it is.
+63. **The Android build is Tessera's, changed only in names:** `android/Dockerfile`,
+    `android/build-apk.sh` with `MINES_ANDROID_KEYS` and `~/.config/mines-android`, package
+    `rust.mines`, label "Firn", SDK 31, portrait, fullscreen, armv7 and arm64.

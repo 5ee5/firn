@@ -8,7 +8,7 @@
 | 3 | Desktop playable: rendering, layout, mouse and keyboard, screens | done |
 | 4 | Touch input and the phone layout | done |
 | 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | done |
-| 6 | Android build, haptics, `linux/install.sh`, README | next |
+| 6 | Android build, haptics, `linux/install.sh`, README | done |
 
 ## Notes
 
@@ -40,6 +40,21 @@
   card, so the sounds and music have only been measured (levels, lengths, that the loop's ends
   meet, that every note is in the scale). `SFX_DUMP_DIR=/some/dir cargo test --release dump -- --ignored` writes them
   as WAV files to listen to.
+- **Phase 6.** 174 tests. `./android/build-apk.sh` builds `mines.apk` (1.7 MB, armv7 and
+  arm64, portrait, VIBRATE, signed with the key kept in `~/.config/mines-android`). The APK
+  was installed and run on the Android emulator (Android 16, 1080 × 2400, its ARM code
+  translated): the title comes up, a tap sweeps, a long press plants a sprig and the system
+  logged the tick vibration from `rust.mines`, a one-finger drag pans a zoomed-in
+  Intermediate lake without opening anything, Back pauses, Home pauses and coming back shows
+  the pause card, Back on the title sends the app to the background, and `save` and
+  `progress` appear in the app's private storage. Three faults were found there and fixed
+  (decisions 59 to 61). `linux/install.sh` was run, and run again with `--uninstall`, against
+  a throwaway home folder.
+- **Not verified.** Nothing has been heard: no sound card here, and the emulator ran without
+  audio. Pinch-zoom is unit tested and was tried with the wheel standing in, but never with
+  two real fingers (`adb` can only send one). No real phone has run it, so real frame rates,
+  the feel of the long press and of the vibration, and antialiasing on a real GPU are all
+  still to see.
 - **Tooling.** This machine has no display, so screenshots are taken under Xvfb in a throwaway
   Docker image (`mines-xvfb`, not part of the repo). The Android image is `mines-apk`, built from
-  `android/Dockerfile`.
+  `android/Dockerfile`. The emulator test used a device made for it and removed afterwards.

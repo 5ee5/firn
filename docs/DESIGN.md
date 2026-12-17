@@ -120,8 +120,8 @@ switch. Expert is turned on its side, 16 wide and 30 down, and the lake can be z
 ## Motion
 Motion answers actions (`fx.rs`). There's no ambient motion.
 
-- Swept snow slides off away from the broom and throws a few flakes. An opening spreads out from
-  where you swept as a wave, never longer than half a second.
+- Swept snow thins and draws in to the middle of its cell. An opening spreads out from where
+  you swept as a wave, never longer than half a second.
 - A sprig is pushed in: it drops, overshoots and settles.
 - The counter rolls like a tally when a sprig goes in or out.
 - A loss: the ice breaks, cracks run out, and the other holes open in order of distance.
@@ -144,7 +144,7 @@ All synthesised at startup. The palette is the lake's own:
 - **Buttons:** knocks on a wooden post.
 
 **Music:** an original loop in 5/4, the metre of old Baltic-Finnic rune songs, in A minor
-pentatonic with a wandering sixth. It has four layers, added as the lake is cleared:
+pentatonic. It has four layers, added as the lake is cleared:
 
 1. a plucked kantele, always there;
 2. a bowed drone, from a quarter of the lake swept;

@@ -1,7 +1,12 @@
 //! Plays the synthesized sound effects in response to game events, and mixes the music's
 //! stems for the state of the game.
+//!
+//! The effects are made before the first frame: they're short. The music is two minutes of
+//! sound in all and takes a phone some seconds, so it's made on other threads while the game
+//! is already on screen, and comes in when it's ready.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use macroquad::audio::{
     load_sound_from_bytes, play_sound, set_sound_volume, stop_sound, PlaySoundParams, Sound,
@@ -21,12 +26,15 @@ pub struct Audio {
     stems: Vec<Sound>,
     stem_volume: [f32; 4],
     music_started: bool,
+    /// The music's stems as WAV files, once the threads making them are done.
+    coming: Option<Receiver<Vec<Vec<u8>>>>,
     pub muted: bool,
     pub music_on: bool,
 }
 
 impl Audio {
-    /// Synthesizes and uploads every effect. A sound that fails is skipped, never fatal.
+    /// Synthesizes and uploads every effect, and sets the music going on its way. A sound
+    /// that fails is skipped, never fatal.
     pub async fn load(muted: bool, music_on: bool) -> Self {
         let mut sounds = HashMap::new();
         for sfx in Sfx::ALL {
@@ -34,25 +42,56 @@ impl Audio {
                 sounds.insert(sfx, s);
             }
         }
-        let mut stems = Vec::new();
-        for stem in Stem::ALL {
-            match load_sound_from_bytes(&synth::to_wav(&music::render(stem))).await {
-                Ok(s) => stems.push(s),
-                Err(_) => {
-                    // The stems must stay in step, so a missing one drops the music.
-                    stems.clear();
-                    break;
-                }
-            }
-        }
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            // A thread a stem, so four cores make the music in a quarter of the time.
+            let wavs = std::thread::scope(|scope| {
+                let making: Vec<_> = Stem::ALL
+                    .into_iter()
+                    .map(|stem| scope.spawn(move || synth::to_wav(&music::render(stem))))
+                    .collect();
+                making
+                    .into_iter()
+                    .filter_map(|thread| thread.join().ok())
+                    .collect::<Vec<_>>()
+            });
+            // Nobody listening means the game has gone: nothing to do.
+            let _ = tx.send(wavs);
+        });
         Self {
             sounds,
-            stems,
+            stems: Vec::new(),
             stem_volume: [0.0; 4],
             music_started: false,
+            coming: Some(rx),
             muted,
             music_on,
         }
+    }
+
+    /// Takes the music when it's made. Call every frame; it costs nothing once it has it.
+    pub async fn take_music(&mut self) {
+        let Some(rx) = &self.coming else {
+            return;
+        };
+        let wavs = match rx.try_recv() {
+            Ok(wavs) => wavs,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+        };
+        self.coming = None;
+        // The stems must stay in step, so a missing one drops the music.
+        if wavs.len() != Stem::ALL.len() {
+            return;
+        }
+        let mut stems = Vec::new();
+        for wav in &wavs {
+            match load_sound_from_bytes(wav).await {
+                Ok(s) => stems.push(s),
+                Err(_) => return,
+            }
+        }
+        self.stems = stems;
     }
 
     /// Starts every stem on the same frame, silent, from the top.

@@ -104,6 +104,40 @@ pub fn leave() -> bool {
     false
 }
 
+/// Samples a pixel to ask the window for, so slanted edges come out smooth.
+#[cfg(not(target_os = "android"))]
+pub fn sample_count() -> i32 {
+    4
+}
+
+/// On Android only if the GPU has such a framebuffer: miniquad stops dead when it's refused,
+/// and software renderers (the emulator's, for one) have none. Rough edges beat no game.
+#[cfg(target_os = "android")]
+pub fn sample_count() -> i32 {
+    if android::multisampled(4) {
+        4
+    } else {
+        1
+    }
+}
+
+/// A short buzz. Desktop has nothing to buzz.
+#[cfg(not(target_os = "android"))]
+pub fn vibrate(_: crate::haptics::Buzz) {}
+
+#[cfg(target_os = "android")]
+pub fn vibrate(b: crate::haptics::Buzz) {
+    use crate::haptics::Buzz;
+    // `VibrationEffect`'s predefined effects (API 29+), and a one-shot length in ms for
+    // older phones.
+    let (effect, ms) = match b {
+        Buzz::Tick => (2, 12),   // EFFECT_TICK
+        Buzz::Click => (5, 30),  // EFFECT_HEAVY_CLICK
+        Buzz::Double => (1, 60), // EFFECT_DOUBLE_CLICK
+    };
+    android::vibrate(effect, ms);
+}
+
 /// Reduced motion before the player has chosen. On Android it follows
 /// the system's "Remove animations" setting; desktop starts with motion.
 #[cfg(not(target_os = "android"))]
@@ -117,7 +151,8 @@ pub fn reduced_motion_default() -> bool {
 }
 
 /// Calls into the Java activity that miniquad starts, on the game thread, which
-/// `attach_jni_env` attaches to the VM. They run once at startup, or when leaving.
+/// `attach_jni_env` attaches to the VM. Most run once at startup or when leaving; `vibrate`
+/// runs during play, so it frees its local references as it goes.
 #[cfg(target_os = "android")]
 mod android {
     use std::path::PathBuf;
@@ -202,6 +237,111 @@ mod android {
             // A jboolean passes through JNI's C varargs as an int.
             (**env).CallBooleanMethod.unwrap()(env, ACTIVITY, method, 1i32);
             threw(env);
+        }
+    }
+
+    /// Whether the GPU offers a window framebuffer with `samples` samples a pixel. This asks
+    /// EGL what miniquad is about to ask it, with the same list of wants.
+    pub fn multisampled(samples: i32) -> bool {
+        use macroquad::miniquad::native::egl::{
+            EGLConfig, EGLint, LibEgl, EGL_ALPHA_SIZE, EGL_BLUE_SIZE, EGL_DEPTH_SIZE,
+            EGL_GREEN_SIZE, EGL_NONE, EGL_RED_SIZE, EGL_SAMPLES, EGL_STENCIL_SIZE,
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        };
+        use std::ptr::null_mut;
+        let Ok(egl) = LibEgl::try_load() else {
+            return false;
+        };
+        #[rustfmt::skip]
+        let wants = [
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RED_SIZE, 8,
+            EGL_GREEN_SIZE, 8,
+            EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 0,
+            EGL_DEPTH_SIZE, 16,
+            EGL_STENCIL_SIZE, 0,
+            EGL_SAMPLES, samples as u32,
+            EGL_NONE,
+        ];
+        // SAFETY: the display is checked before it's used, and EGL writes at most the 32
+        // configs there's room for. The display stays initialised for miniquad, which
+        // initialises it again itself.
+        unsafe {
+            let display = (egl.eglGetDisplay)(null_mut::<std::ffi::c_void>() as _);
+            if display.is_null() || (egl.eglInitialize)(display, null_mut(), null_mut()) == 0 {
+                return false;
+            }
+            let mut configs: Vec<EGLConfig> = vec![null_mut(); 32];
+            let mut count: EGLint = 0;
+            let ok = (egl.eglChooseConfig)(
+                display,
+                wants.as_ptr() as _,
+                configs.as_mut_ptr(),
+                32,
+                &mut count,
+            );
+            ok != 0 && count > 0
+        }
+    }
+
+    /// `getSystemService("vibrator").vibrate(effect)`, with `effect` the predefined
+    /// `VibrationEffect` `id`, or a one-shot of `ms` where those don't exist (before API
+    /// 29). Needs the VIBRATE permission, which the manifest asks for.
+    pub fn vibrate(id: i32, ms: i64) {
+        // SAFETY: as in `files_dir`. The local frame frees every reference made here,
+        // since this thread never returns to Java to free them.
+        unsafe {
+            let env = attach_jni_env();
+            if (**env).PushLocalFrame.unwrap()(env, 16) != 0 {
+                threw(env);
+                return;
+            }
+            let name = (**env).NewStringUTF.unwrap()(env, c"vibrator".as_ptr());
+            let vibrator = call_object_method!(
+                env,
+                ACTIVITY,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                name
+            );
+            let class = (**env).FindClass.unwrap()(env, c"android/os/VibrationEffect".as_ptr());
+            if !threw(env) && !vibrator.is_null() && !class.is_null() {
+                let static_method = |name: &std::ffi::CStr, sig: &std::ffi::CStr| {
+                    let m =
+                        (**env).GetStaticMethodID.unwrap()(env, class, name.as_ptr(), sig.as_ptr());
+                    if threw(env) {
+                        std::ptr::null_mut()
+                    } else {
+                        m
+                    }
+                };
+                let predefined =
+                    static_method(c"createPredefined", c"(I)Landroid/os/VibrationEffect;");
+                let effect = if !predefined.is_null() {
+                    (**env).CallStaticObjectMethod.unwrap()(env, class, predefined, id)
+                } else {
+                    let one_shot =
+                        static_method(c"createOneShot", c"(JI)Landroid/os/VibrationEffect;");
+                    if one_shot.is_null() {
+                        std::ptr::null_mut()
+                    } else {
+                        // DEFAULT_AMPLITUDE
+                        (**env).CallStaticObjectMethod.unwrap()(env, class, one_shot, ms, -1i32)
+                    }
+                };
+                if !threw(env) && !effect.is_null() {
+                    macroquad::miniquad::call_void_method!(
+                        env,
+                        vibrator,
+                        "vibrate",
+                        "(Landroid/os/VibrationEffect;)V",
+                        effect
+                    );
+                    threw(env);
+                }
+            }
+            (**env).PopLocalFrame.unwrap()(env, std::ptr::null_mut());
         }
     }
 
