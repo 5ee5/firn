@@ -1,0 +1,74 @@
+//! The daily board: which day it is, and the seed everyone gets for it.
+//!
+//! Days are counted in UTC, so the board changes at the same moment all over the world and
+//! two people comparing times on the same day have always played the same one.
+
+/// Whole days since 1 January 1970, UTC, from seconds since then.
+pub fn day_of(when: u64) -> u64 {
+    when / 86_400
+}
+
+/// Mixed into the day, so daily seeds aren't just small numbers someone might also type in.
+const SALT: u64 = 0xF1_24_DA_11_B0_A2_D5_0D;
+
+/// The seed for day `day`.
+pub fn seed(day: u64) -> u64 {
+    day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ SALT
+}
+
+/// A day of the calendar from days since 1970, as `(year, month 1–12, day 1–31)`.
+pub fn civil_date(day: u64) -> (i64, u32, u32) {
+    // Howard Hinnant's days-to-civil algorithm.
+    let z = day as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `day` as `18 Dec 2026`.
+pub fn format_date(day: u64) -> String {
+    let (y, m, d) = civil_date(day);
+    format!("{d} {} {y}", MONTHS[m as usize - 1])
+}
+
+/// `day` as `18 Dec`.
+pub fn format_day(day: u64) -> String {
+    let (_, m, d) = civil_date(day);
+    format!("{d} {}", MONTHS[m as usize - 1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_day_changes_at_midnight_utc() {
+        assert_eq!(day_of(0), 0);
+        assert_eq!(day_of(86_399), 0);
+        assert_eq!(day_of(86_400), 1);
+    }
+
+    #[test]
+    fn every_day_has_its_own_seed() {
+        let seeds: std::collections::HashSet<u64> = (20_000..24_000).map(seed).collect();
+        assert_eq!(seeds.len(), 4000);
+    }
+
+    #[test]
+    fn dates_read_as_the_calendar() {
+        assert_eq!(civil_date(0), (1970, 1, 1));
+        assert_eq!(civil_date(day_of(951_782_400)), (2000, 2, 29));
+        assert_eq!(format_date(day_of(1_795_996_800)), "30 Nov 2026");
+        assert_eq!(format_day(day_of(1_795_996_800)), "30 Nov");
+    }
+}
