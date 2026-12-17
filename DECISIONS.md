@@ -104,3 +104,30 @@ came up.
     something to show.
 35. **`main.rs` allows dead code until phase 5.** Saves, themes and replays have their core
     functions already (and their tests); their callers come later.
+
+## Phase 4: touch
+
+36. **A tap is where the finger landed, not where it lifted.** A fingertip rolls as it leaves
+    the glass, and on a small cell that roll can cross a line. The finger may stray 10 dp
+    (Android's own slop is 8) and still be tapping.
+37. **Past the slop it's a pan, for good.** A finger that has moved the lake can't tap or mark
+    with the same touch, even if it comes back to where it started. That, and taking the tap
+    from where the finger landed, is how a tap is never taken for a pan or a pan for a tap;
+    `touch.rs` tests every distance and direction either side of the line.
+38. **A long press marks after 0.32 seconds, at once, without waiting for the lift.** A ring
+    closes round the cell first, starting late enough that a plain tap never shows it. The
+    finger does nothing more afterwards: it can't then drag the lake by accident. Android's
+    own long press is 0.4 s; marking is too common here to wait that long.
+39. **A long press always marks, whatever the Sweep / Mark switch says,** and on a number it
+    does nothing. So the slow gesture can never open a cell, and the only way to step on thin
+    ice is a deliberate tap with the switch on Sweep.
+40. **Two fingers zoom about the point between them and carry the lake with it.** When one
+    lifts the other goes on panning. A second finger cancels whatever the first was about to
+    do. There's no fling: the lake stops when the finger does, so nothing moves under a tap.
+41. **A board starts whole on a phone unless its cells would be less than four-fifths of a
+    comfortable tap** (about 34 dp). Beginner fits; Intermediate and Expert start zoomed in,
+    over the middle or, on the daily lake, over the marked cell.
+42. **Leaving the app mid-game pauses it,** so the clock doesn't run in a pocket.
+43. **`MINES_TOUCH=1` on a desktop makes the mouse a finger** (hold to mark, drag to pan, wheel
+    to pinch), and `MINES_TOUCH=2.75` also pretends to that screen density, so with
+    `MINES_WINDOW=1080x2400` a screenshot is a phone's screen pixel for pixel.

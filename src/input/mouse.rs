@@ -6,6 +6,7 @@ use macroquad::prelude::{
     mouse_wheel, vec2, MouseButton, Vec2,
 };
 
+use super::touch::Phase;
 use super::{Kind, Pointer, Tap};
 
 /// How far the pointer may move with a button down before it's a drag, not a click, in pixels.
@@ -90,6 +91,41 @@ impl Mouse {
         let (_, wheel) = mouse_wheel();
         if wheel != 0.0 {
             // A notch is about a fifth closer or further.
+            out.zoom = Some((at, 1.2f32.powf(wheel.signum())));
+        }
+    }
+}
+
+/// The mouse standing in for a finger (`MINES_TOUCH` on a desktop): the left button down is
+/// the finger on the glass, and the wheel is a pinch.
+#[derive(Default)]
+pub struct Finger {
+    last: Option<Vec2>,
+}
+
+impl Finger {
+    /// This frame's mouse input, as touch events.
+    pub fn poll(&mut self, events: &mut Vec<(u64, Phase, Vec2)>, out: &mut Pointer) {
+        let (x, y) = mouse_position();
+        let at = vec2(x, y);
+        if is_mouse_button_pressed(MouseButton::Left) {
+            events.push((0, Phase::Started, at));
+            self.last = Some(at);
+        }
+        if let Some(last) = self.last {
+            if at != last {
+                events.push((0, Phase::Moved, at));
+                self.last = Some(at);
+            }
+            if is_mouse_button_released(MouseButton::Left)
+                || !is_mouse_button_down(MouseButton::Left)
+            {
+                events.push((0, Phase::Ended, at));
+                self.last = None;
+            }
+        }
+        let (_, wheel) = mouse_wheel();
+        if wheel != 0.0 {
             out.zoom = Some((at, 1.2f32.powf(wheel.signum())));
         }
     }

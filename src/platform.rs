@@ -53,15 +53,32 @@ pub fn is_touch_device() -> bool {
     cfg!(target_os = "android") || std::env::var_os("MINES_TOUCH").is_some_and(|v| v != "0")
 }
 
+/// Whether the finger is really the mouse (`MINES_TOUCH` on a desktop).
+pub fn touch_is_pretended() -> bool {
+    is_touch_device() && !cfg!(target_os = "android")
+}
+
 /// How many of macroquad's touch pixels make one density-independent
 /// pixel (Android's dp, about 1/160 inch), so gestures feel the same size
 /// on every screen.
 ///
 /// On Android miniquad reports physical pixels, so this is the display
-/// density. On desktop macroquad already divides by the DPI scale.
+/// density. On desktop macroquad already divides by the DPI scale, so it's 1, unless
+/// `MINES_TOUCH` gives a density to pretend to (`MINES_TOUCH=2.75` with
+/// `MINES_WINDOW=1080x2400` is a phone's screen, pixel for pixel).
 #[cfg(not(target_os = "android"))]
 pub fn touch_px_per_dp() -> f32 {
-    1.0
+    static DENSITY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *DENSITY.get_or_init(|| density_from(std::env::var("MINES_TOUCH").ok().as_deref()))
+}
+
+/// The density `MINES_TOUCH` asks for: its value if that's a sensible one, else 1.
+#[cfg(any(not(target_os = "android"), test))]
+fn density_from(touch: Option<&str>) -> f32 {
+    touch
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|d| (1.0..=5.0).contains(d))
+        .unwrap_or(1.0)
 }
 
 /// Read once and kept, since the layout asks every frame.
@@ -229,6 +246,17 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mines_touch_may_give_a_density_to_pretend_to() {
+        assert_eq!(density_from(None), 1.0);
+        assert_eq!(density_from(Some("1")), 1.0);
+        assert_eq!(density_from(Some("2.75")), 2.75);
+        // Nonsense is no density at all.
+        assert_eq!(density_from(Some("yes")), 1.0);
+        assert_eq!(density_from(Some("0")), 1.0);
+        assert_eq!(density_from(Some("40")), 1.0);
+    }
 
     fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |key| {

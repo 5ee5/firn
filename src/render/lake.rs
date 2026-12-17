@@ -257,6 +257,14 @@ impl Renderer {
                         None
                     };
                     snow_pad(p, s, sd, tint);
+                    if let Some(h) = view.hold.filter(|_| pressed && view.pressed == Some(i)) {
+                        // A resting finger: a ring closes round the cell as the sprig nears.
+                        // It starts late, so a plain tap never shows it.
+                        let h = ((h - 0.3) / 0.7).clamp(0.0, 1.0);
+                        let c = p + Vec2::splat(s / 2.0);
+                        let w = (s * 0.09).max(2.0);
+                        draw_arc(c.x, c.y, 24, s * 0.36, -90.0, w, 360.0 * h, pl.sprig);
+                    }
                     if paused {
                         continue;
                     }

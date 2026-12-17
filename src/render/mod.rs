@@ -117,6 +117,8 @@ pub struct View {
     pub today: u64,
     /// Where the pointer is pressing, to show buttons pressed.
     pub pressing: Option<Vec2>,
+    /// How far along a resting finger is to marking the cell under it, 0 to 1.
+    pub hold: Option<f32>,
 }
 
 // ---------- the renderer ----------

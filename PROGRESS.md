@@ -6,8 +6,8 @@
 | 1 | Core: field, RNG, sweep and flood, chording, marks, win and lose, 3BV | done |
 | 2 | Solver, no-guess generator, `docs/GENERATION.md` | done |
 | 3 | Desktop playable: rendering, layout, mouse and keyboard, screens | done |
-| 4 | Touch input and the phone layout | next |
-| 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | |
+| 4 | Touch input and the phone layout | done |
+| 5 | Sound, music, motion, themes, saves, stats, gallery, replays, daily | next |
 | 6 | Android build, haptics, `linux/install.sh`, README | |
 
 ## Notes
@@ -24,6 +24,11 @@
   window with real clicks and keys under Xvfb (xdotool): sweep, mark, chord, keyboard cursor,
   wheel zoom, drag, pause, lose, results. No sound, motion, saves or themes yet (phase 5); the
   only theme is First Light.
+- **Phase 4.** 127 tests. `input/touch.rs` turns touch events and time into taps, long presses,
+  pans and pinches, and `input/aim.rs` says what a tap on the lake does; both are pure and
+  tested without a window. Tried under Xvfb with the mouse as a finger (`MINES_TOUCH`), and at
+  a phone's size and density. Not yet tried on a real touch screen: that's phase 6, on the
+  Android emulator.
 - **Tooling.** This machine has no display, so screenshots are taken under Xvfb in a throwaway
   Docker image (`mines-xvfb`, not part of the repo). The Android image is `mines-apk`, built from
   `android/Dockerfile`.

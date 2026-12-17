@@ -17,7 +17,7 @@ use macroquad::prelude::*;
 
 use crate::camera::{Camera, Zoom};
 use crate::core::rng::Rng;
-use crate::core::{daily, Action, Cell, Difficulty, Game, Spec};
+use crate::core::{daily, Action, Cell, Difficulty, Game, Phase, Spec};
 use crate::input::{Controls, Kind};
 use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
 use crate::render::{Screen, View};
@@ -177,7 +177,7 @@ impl App {
         let mut cam = place(&mut self.zoom);
         if std::mem::take(&mut self.fresh) && self.touch {
             // On a phone, start close enough to tap surely, over where the board begins.
-            self.zoom.level = cam.level_for(l.comfortable_cell());
+            self.zoom.level = cam.starting_level(l.comfortable_cell());
             if let Some(i) = self.game.start() {
                 self.zoom.centre = vec2((i % cols) as f32 + 0.5, (i / cols) as f32 + 0.5);
             }
@@ -240,7 +240,13 @@ async fn main() {
                 app.screen = Screen::Custom;
             }
         }
-        controls.poll(dt);
+        // A finger resting on the lake marks; anywhere else it's just a button held down.
+        let on_lake = app.screen == Screen::Play && !app.game.is_paused() && !app.game.is_over();
+        controls.poll(dt, on_lake);
+        if controls.went_away() && on_lake && app.game.phase != Phase::Ready {
+            // Switched away from mid-game: the clock stops.
+            app.game.apply(Action::TogglePause);
+        }
         let mut keys = controls.keys();
         // Android's Back leaves from the title screen; elsewhere it does what Esc does.
         let back_out = app.screen == Screen::Title && keys.back && platform::leave();
@@ -374,6 +380,7 @@ async fn main() {
                 daily::day_of(now())
             },
             pressing: pointer.pressing,
+            hold: pointer.hold.filter(|_| live),
         };
         theme::set(theme::THEMES[0].palette);
         renderer.draw(&app.game, &l, &cam, &view);
@@ -473,22 +480,9 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
 
     // The pointer on the lake.
     for tap in &pointer.taps {
-        let (Some(a), Some(b)) = (cam.cell_at(tap.down), cam.cell_at(tap.up)) else {
-            continue;
-        };
-        // Let go on another cell, or after dragging the lake about: never mind.
-        if a != b || (tap.dragged && cam.pannable()) {
-            continue;
-        }
-        let open = app.game.cell(a) == Cell::Open;
-        let mark = Action::Mark { cell: a, questions };
-        match tap.kind {
-            // With the switch on Mark a tap marks, but a number still sweeps round itself.
-            Kind::Primary if app.marking && !open => app.game.apply(mark),
-            Kind::Primary => app.game.apply(Action::Sweep(a)),
-            Kind::Secondary => app.game.apply(mark),
-            Kind::Middle if open => app.game.apply(Action::Sweep(a)),
-            Kind::Middle => {}
+        let open = |i| app.game.cell(i) == Cell::Open;
+        if let Some(action) = input::action(tap, cam, app.marking, questions, open) {
+            app.game.apply(action);
         }
     }
 

@@ -88,6 +88,19 @@ impl Camera {
         (size / self.fit).clamp(1.0, self.most / self.fit)
     }
 
+    /// The zoom to begin a board at on a touch screen, where `comfortable` is the size of
+    /// cell a finger taps surely. The whole board if its cells are nearly that big anyway:
+    /// seeing all of it is worth more than a few pixels, and a board that only just
+    /// overflows would have to be nudged about for the sake of one column.
+    pub fn starting_level(&self, comfortable: f32) -> f32 {
+        let level = self.level_for(comfortable);
+        if level < 1.25 {
+            1.0
+        } else {
+            level
+        }
+    }
+
     /// Whether the board is larger than its viewport, so it can be panned.
     pub fn pannable(&self) -> bool {
         let e = 0.5;
@@ -331,5 +344,24 @@ mod tests {
         assert_eq!(c.level_for(34.0), 1.7);
         assert_eq!(c.level_for(10.0), 1.0);
         assert_eq!(c.level_for(999.0), 3.6);
+    }
+
+    #[test]
+    fn a_board_begins_whole_unless_its_cells_are_much_too_small_to_tap() {
+        let view = Rect::new(0.0, 0.0, 360.0, 640.0);
+        // Beginner on a phone: 40 px cells, comfortable is 34: whole.
+        let mut zoom = Zoom::fit(9, 9);
+        let cam = Camera::new(view, 9, 9, &mut zoom, 60.0, 80.0);
+        assert_eq!(cam.starting_level(34.0), 1.0);
+        // Intermediate: 22.5 px cells, comfortable 34 is half as big again: zoomed in.
+        let mut zoom = Zoom::fit(16, 16);
+        let cam = Camera::new(view, 16, 16, &mut zoom, 60.0, 80.0);
+        assert!((cam.starting_level(34.0) - 34.0 / 22.5).abs() < 1e-4);
+        // Cells a tenth too small aren't worth losing sight of the board for.
+        assert_eq!(cam.starting_level(22.5 * 1.1), 1.0);
+        // Expert turned upright: 21.3 px cells (the height binds), zoomed in.
+        let mut zoom = Zoom::fit(16, 30);
+        let cam = Camera::new(view, 16, 30, &mut zoom, 60.0, 80.0);
+        assert!(cam.starting_level(34.0) > 1.5);
     }
 }
