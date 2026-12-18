@@ -163,6 +163,12 @@ impl Game {
         self.field.as_ref().filter(|_| self.is_over())
     }
 
+    /// Where the mines are, once they're laid, for keeping a game to pick up later. Only the
+    /// saves ask; nothing that draws or plays may.
+    pub fn laid(&self) -> Option<&Field> {
+        self.field.as_ref()
+    }
+
     /// Whether the losing sweep hit the mine at `i`.
     pub fn was_hit(&self, i: usize) -> bool {
         self.hit.contains(&i)

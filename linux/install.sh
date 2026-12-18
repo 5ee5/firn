@@ -1,6 +1,8 @@
 #!/bin/sh
 # Install Firn for your user: the game in ~/.local/bin, its icon, and an
-# entry in the program list. Run it again after pulling to update.
+# entry in the program list. Run it again after pulling to update. From a
+# release package it installs the game that came in it; from a checkout it
+# builds it first.
 # `linux/install.sh --uninstall` removes all three; your records and
 # settings in ~/.local/share/mines stay.
 set -eu
@@ -13,8 +15,14 @@ entry="$data/applications/mines.desktop"
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$bin" "$icon" "$entry"
 else
-    cargo build --release
-    install -Dm755 target/release/mines "$bin"
+    # A release package comes with the game already built; a checkout builds it.
+    if [ -x mines ]; then
+        built=mines
+    else
+        cargo build --release
+        built=target/release/mines
+    fi
+    install -Dm755 "$built" "$bin"
     install -Dm644 android/icon.svg "$icon"
     mkdir -p "$(dirname "$entry")"
     sed "s|^Exec=.*|Exec=$bin|" linux/mines.desktop > "$entry"

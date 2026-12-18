@@ -134,9 +134,10 @@ came up.
 
 ## Phase 5
 
-44. **A game counts from its first sweep, and one left unfinished counts as lost.** Starting a
-    new lake, going to the title or quitting mid-game ends the streak, so a streak can't be
-    kept by walking away from a bad board. A board never swept counts for nothing.
+44. **A game counts from its first sweep, and one given up counts as lost.** Starting a new
+    lake or going to the title mid-game ends the streak, so a streak can't be kept by walking
+    away from a bad board. A board never swept counts for nothing. (Closing the game counted
+    as giving up too until decision 64.)
 45. **Custom boards have their own stats but earn nothing else:** no best time (one number
     means nothing across every size), no themes, no place in the gallery, no replay. Otherwise
     a 5 × 5 with one mine would unlock everything.
@@ -215,3 +216,30 @@ came up.
 63. **The Android build is Tessera's, changed only in names:** `android/Dockerfile`,
     `android/build-apk.sh` with `MINES_ANDROID_KEYS` and `~/.config/mines-android`, package
     `rust.mines`, label "Firn", SDK 31, portrait, fullscreen, armv7 and arm64.
+
+## The first release
+
+64. **Closing the game part way keeps it; it comes back paused.** The mines, the moves so
+    far and the clock go into a `game` file when the game is paused, when the app is left
+    (Android) and when it's closed, and the next start goes straight back to that lake behind
+    the pause card. Before this a phone that closed the app in the background lost the game
+    without a trace. A streak still can't be dodged: the game that comes back has to be
+    finished or given up, and giving up counts. The file goes the moment the game is over or
+    given up, so a loss can't be undone from it. A daily lake left from another day counts
+    as given up. Like a replay, a kept game is played through when it's loaded, and dropped
+    if its moves don't play or already end it.
+65. **A release is signed with a key of the owner's own, by `android/sign-apk.sh`.** The
+    debug key stays for `build-apk.sh` and one's own phone. The script asks for the password
+    itself and hands it to the tools through the environment, never on a command line, and
+    makes the key on its first run so there's one obvious way to do it.
+66. **The Linux package is built in Docker on Debian 12,** so it needs glibc 2.34 or newer
+    and not the building machine's own (2.43 here, which almost nobody else has yet). It
+    carries the same `install.sh`, which installs the built game when it finds one beside it
+    and builds from source otherwise.
+67. **Continuous checks are the three the brief asked each phase to pass:** formatting,
+    clippy with warnings as errors, and the tests, on every push. The APK isn't built there:
+    its signing key shouldn't leave the owner's machine.
+68. **The README's screenshots are taken with the game's own screenshot hook,** so they can
+    be retaken exactly after a change (`MINES_SCREENSHOT`, `MINES_SEED`, `MINES_THEME`,
+    `MINES_TOUCH`). They're the only image files in the repo besides the launcher icon; the
+    game itself still draws everything in code.

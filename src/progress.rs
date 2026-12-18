@@ -558,6 +558,70 @@ impl Replay {
     }
 }
 
+// ---------- a game left part way ----------
+
+/// A game left part way, to pick up where it stopped: its mines, the moves so far and the
+/// clock, written as a replay is, and the day it was begun on, which matters for the daily
+/// lake.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub so_far: Replay,
+    pub day: u64,
+}
+
+impl Kept {
+    /// `None` unless the game is under way: begun, and not over.
+    pub fn of(game: &Game, day: u64) -> Option<Self> {
+        let field = game.laid().filter(|_| game.phase == Phase::Playing)?;
+        Some(Self {
+            so_far: Replay {
+                difficulty: game.difficulty,
+                seed: game.seed,
+                width: field.width(),
+                height: field.height(),
+                time: game.time,
+                mines: (0..field.len()).map(|i| field.is_mine(i)).collect(),
+                moves: game.moves.clone(),
+            },
+            day,
+        })
+    }
+
+    /// The game as it stood, paused. `None` if the moves don't play, or end it: a file that
+    /// was edited or cut short is no game to go back to.
+    pub fn game(&self) -> Option<Game> {
+        let mut g = self.so_far.game();
+        let plays = self.so_far.moves.iter().all(|&m| g.play(m));
+        if !plays || g.phase != Phase::Playing {
+            return None;
+        }
+        g.time = self.so_far.time;
+        g.toggle_pause();
+        // Nothing of this happened just now: no sounds, no motion.
+        g.take_events();
+        Some(g)
+    }
+
+    pub fn format(&self) -> String {
+        format!("{}day={}\n", self.so_far.format(), self.day)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let day = text
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| k.trim() == "day")?
+            .1
+            .trim()
+            .parse()
+            .ok()?;
+        Some(Self {
+            so_far: Replay::parse(text)?,
+            day,
+        })
+    }
+}
+
 // ---------- keeping it all ----------
 
 /// Everything kept, and where.
@@ -574,6 +638,9 @@ pub struct Keeper {
 fn replay_file(d: Difficulty) -> String {
     format!("replay-{}", d.key())
 }
+
+/// The file for the game left part way.
+const KEPT_FILE: &str = "game";
 
 impl Keeper {
     pub fn load() -> Self {
@@ -628,6 +695,26 @@ impl Keeper {
         self.replays[d.index()]
             .as_ref()
             .filter(|_| d != Difficulty::Daily || self.progress.daily_day == Some(day))
+    }
+
+    /// Keeps `game` to pick up later, if it's under way. `day` is the day it was begun on.
+    pub fn keep(&self, game: &Game, day: u64) {
+        if let Some(kept) = Kept::of(game, day) {
+            self.write(KEPT_FILE, &kept.format());
+        }
+    }
+
+    /// The game left part way, if there is one and it still makes sense.
+    pub fn kept(&self) -> Option<Kept> {
+        let text = fs::read_to_string(self.dir.as_ref()?.join(KEPT_FILE)).ok()?;
+        Kept::parse(&text)
+    }
+
+    /// Lets go of the game left part way: it's over, or given up.
+    pub fn forget(&self) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::remove_file(dir.join(KEPT_FILE));
+        }
     }
 
     /// Chooses the theme, if it's unlocked.
@@ -875,6 +962,84 @@ mod tests {
                 assert_eq!(again.number(i), g.number(i));
             }
         }
+    }
+
+    /// A Beginner game a few moves in, with a sprig planted and 31.5 seconds on the clock.
+    fn part_way(seed: u64) -> Game {
+        let spec = Beginner.spec(Spec::custom(8, 8, 8), false);
+        let mut g = Game::new(Beginner, spec, seed);
+        g.sweep(spec.cells() / 2);
+        let view = View::of(&g).deduce();
+        if let Some(m) = view.cells(Know::Mine).next() {
+            g.mark(m, false);
+        }
+        if let Some(safe) = view.cells(Know::Safe).next() {
+            g.sweep(safe);
+        }
+        g.update(31.5);
+        assert_eq!(g.phase, Phase::Playing);
+        g
+    }
+
+    #[test]
+    fn a_game_left_part_way_comes_back_as_it_stood_and_paused() {
+        for seed in 1..=20 {
+            let g = part_way(seed);
+            let kept = Kept::of(&g, 20_804).unwrap();
+            let back = Kept::parse(&kept.format()).unwrap();
+            assert_eq!(back, kept);
+            let mut again = back.game().expect("a real game comes back");
+            assert_eq!((again.difficulty, again.seed), (g.difficulty, g.seed));
+            assert_eq!((again.spec, again.time), (g.spec, g.time));
+            assert_eq!(again.moves, g.moves);
+            assert_eq!(again.mines_left(), g.mines_left());
+            for i in 0..g.spec.cells() {
+                assert_eq!(again.cell(i), g.cell(i));
+                assert_eq!(again.number(i), g.number(i));
+            }
+            // Paused, with nothing to announce, and the clock stopped until it's carried on.
+            assert!(again.is_paused() && again.take_events().is_empty());
+            again.update(5.0);
+            assert_eq!(again.time, g.time);
+            again.toggle_pause();
+            again.update(5.0);
+            assert_eq!(again.time, g.time + 5.0);
+        }
+    }
+
+    #[test]
+    fn only_a_game_under_way_is_kept() {
+        let spec = Beginner.spec(Spec::custom(8, 8, 8), false);
+        // Not begun.
+        assert!(Kept::of(&Game::new(Beginner, spec, 3), 1).is_none());
+        // Over.
+        assert!(Kept::of(&won(Beginner, 3), 1).is_none());
+        assert!(Kept::of(&part_way(3), 1).is_some());
+    }
+
+    #[test]
+    fn a_kept_game_that_was_tampered_with_doesnt_come_back() {
+        let g = part_way(7);
+        let kept = Kept::of(&g, 1).unwrap();
+        // A move that can't be made.
+        let mut odd = kept.clone();
+        odd.so_far.moves.push(odd.so_far.moves[0]);
+        assert!(odd.game().is_none());
+        // Moves that end the game: there's nothing left to go back to.
+        let mine = (0..g.spec.cells())
+            .find(|&i| kept.so_far.mines[i] && g.cell(i) == Cell::Hidden)
+            .unwrap();
+        let mut lost = kept.clone();
+        lost.so_far.moves.push(Move {
+            kind: MoveKind::Sweep,
+            cell: mine,
+        });
+        assert!(lost.game().is_none());
+        // Cut short, or without its day.
+        let text = kept.format();
+        assert!(Kept::parse(&text[..text.len() / 2]).is_none());
+        assert!(Kept::parse(&kept.so_far.format()).is_none());
+        assert!(Kept::parse("").is_none());
     }
 
     #[test]

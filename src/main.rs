@@ -168,6 +168,8 @@ impl App {
             return;
         }
         self.counted = true;
+        // Over or given up, it's no longer a game to come back to.
+        self.keeper.forget();
         self.news = self.keeper.finish(&self.game, self.fx.theme(), now());
         if let Some(news) = &self.news {
             if news.best {
@@ -195,6 +197,27 @@ impl App {
         self.watching = None;
         self.later.clear();
         self.screen = Screen::Play;
+    }
+
+    /// Picks up the game left part way when the app was last closed, paused where it stood.
+    fn pick_up(&mut self) {
+        let Some(kept) = self.keeper.kept() else {
+            return;
+        };
+        let Some(game) = kept.game() else {
+            self.keeper.forget();
+            return;
+        };
+        if game.difficulty == Difficulty::Daily && kept.day != daily::day_of(now()) {
+            // Another day's daily lake can't be finished today: it was given up.
+            self.keeper.forget();
+            self.keeper.finish(&game, self.fx.theme(), now());
+            return;
+        }
+        self.show(game);
+        self.day = kept.day;
+        // Showing a board lets go of the one before; this is still the one to come back to.
+        self.keeper.keep(&self.game, self.day);
     }
 
     /// Begins a board of `difficulty`, shaped for the screen as it is now.
@@ -342,6 +365,11 @@ async fn main() {
     let audio = audio::Audio::load(save.muted, save.music).await;
     let mut app = App::new(touch, save, keeper, audio);
     let mut shot = dev::Shot::from_env();
+    // The dev hooks start from a clean slate; otherwise a game left part way comes back.
+    let hooked = shot.is_some() || dev::Shot::difficulty().is_some() || dev::Shot::menu().is_some();
+    if !hooked {
+        app.pick_up();
+    }
     let mut controls = Controls::new();
     let mut first_frame = true;
 
@@ -555,6 +583,10 @@ async fn main() {
             // A game being watched is seen and heard, not felt.
             if app.watching.is_none() {
                 app.haptics.handle(&e);
+                // Pausing is when the game is put by: the app may not be back.
+                if e == core::Event::Paused(true) {
+                    app.keeper.keep(&app.game, app.day);
+                }
             }
         }
         app.haptics.flush();
@@ -626,8 +658,13 @@ async fn main() {
         }
         next_frame().await;
     }
-    // A game left unfinished is still a game played.
-    app.count();
+    // Closing the game part way keeps it for next time. (A screenshot's game is just counted.)
+    let under_way = app.screen == Screen::Play && app.watching.is_none() && !app.game.is_over();
+    if under_way && shot.is_none() {
+        app.keeper.keep(&app.game, app.day);
+    } else {
+        app.count();
+    }
     app.store();
 }
 

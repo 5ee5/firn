@@ -7,6 +7,21 @@ keyboard, and on Android phones, played with a finger.
 Snow lies on the ice. Sweep it off cell by cell; the numbers scored in the ice say how many of
 the cells round them are thin. Mark the thin ice with a spruce sprig and don't step on it.
 
+![An Intermediate lake part swept, in the First Light theme](docs/screenshots/play.png)
+
+<p>
+  <img src="docs/screenshots/lost.png" width="49%" alt="Thin ice: the holes and the cracks, in the Rowan theme">
+  <img src="docs/screenshots/expert.png" width="49%" alt="An Expert lake in the Blue Hour theme">
+</p>
+<p>
+  <img src="docs/screenshots/phone-title.png" width="32%" alt="The title screen on a phone">
+  <img src="docs/screenshots/phone-play.png" width="32%" alt="A zoomed-in lake on a phone, in the Thaw theme">
+  <img src="docs/screenshots/phone-results.png" width="32%" alt="The results card, in the Northern Lights theme">
+</p>
+
+Ready-made builds for Android and Linux are on the
+[releases page](https://github.com/5ee5/firn/releases).
+
 ## Features
 
 - **Four boards:** Beginner (9 × 9, 10 mines), Intermediate (16 × 16, 40), Expert (30 × 16, 99;
@@ -82,6 +97,8 @@ the cells round them are thin. Mark the thin ice with a spruce sprig and don't s
   it has marked while your finger is still down), a firm click for a cleared lake and a double
   click for thin ice. Vibrate on the pause screen turns it off.
 - Settings, stats, themes, the gallery and the best games are saved.
+- **A game in progress is kept.** Close the game or let the phone close it, and the lake
+  comes back next time as you left it, paused, with its clock where it stopped.
 - A resizable window. A tall window, or a phone held upright, gets the tall layout, with the
   counters above the lake and the Sweep / Mark switch under it.
 
@@ -98,6 +115,11 @@ To put Firn in your Linux program list, run `./linux/install.sh`. It builds the 
 `~/.local/bin/mines` and adds its icon and a menu entry for your user, with no root needed.
 Run it again after pulling to update, or with `--uninstall` to remove it. Your records and
 settings stay either way.
+
+`./linux/package.sh` makes the package on the releases page,
+`target/firn-VERSION-linux-x86_64.tar.gz`: the game already built, with the same
+`install.sh`, which then installs it without building. It's built in Docker on Debian 12, so
+it runs on any system with glibc 2.34 (2021) or newer, not only on ones as new as yours.
 
 ## Android
 
@@ -141,23 +163,21 @@ adb logcat --pid=$(adb shell pidof -s rust.mines)
 
 ### Signing
 
-By default the APK is signed with the debug key the script keeps. That's fine for your own
-phone but not for sharing or Google Play. To sign with your own key, make a keystore once
-and keep it safe:
+`build-apk.sh` signs with the debug key it keeps. That's fine for your own phone but not for
+giving to anyone else. For that, sign with a key of your own:
 
 ```bash
-keytool -v -genkey -keystore mines.keystore -alias mines -keyalg RSA -validity 10000
+./android/sign-apk.sh
 ```
 
-Then build unsigned and sign it. `zipalign` and `apksigner` come with the Android build
-tools, and are also in the image under `/opt/android-sdk-linux/build-tools/`.
+It builds the APK unsigned, then aligns, signs and checks it with the tools in the image,
+and leaves `target/android-artifacts/release/apk/firn-VERSION.apk`.
 
-```bash
-./android/build-apk.sh --nosign
-zipalign -f -p 4 target/android-artifacts/release/apk/mines.apk mines-aligned.apk
-apksigner sign --ks mines.keystore --ks-key-alias mines mines-aligned.apk
-apksigner verify mines-aligned.apk
-```
+- **The key is `~/.config/mines-android/release.keystore`** (set `MINES_KEYSTORE` to keep it
+  elsewhere). The first run makes it and asks you to choose a password; later runs ask for
+  that password. `MINES_KEYSTORE_PASSWORD` gives it without the prompt, for scripts.
+- **Keep the keystore and its password safe, with a copy somewhere else.** They can't be
+  made again.
 
 Android only installs an update over an app signed with the same key. Sign every release
 with the same keystore, and raise `version_code` in `Cargo.toml` each time. If the key is
@@ -228,8 +248,10 @@ it's in the app's private storage, so uninstalling removes it.
 Beside it, also as plain text: `progress` (the stats for each kind of board, the daily
 lake's best time and the theme chosen), `gallery` (one line per lake) and `replay-beginner`,
 `replay-intermediate`, `replay-expert` and `replay-daily` (the best game of each kind: its
-mines and its moves). A game counts from its first sweep, and one left unfinished counts as
-lost. Custom boards have stats but no best time, gallery place or replay, and don't unlock
+mines and its moves) and `game` (the game in progress, if there is one: its mines, its
+moves so far and its clock). A game counts from its first sweep. Starting a new lake or going
+to the title gives up the one in progress, which counts as lost; closing the game keeps it
+for next time. Custom boards have stats but no best time, gallery place or replay, and don't unlock
 themes. A replay is played through when it's loaded and dropped if it doesn't end in a
 cleared lake, as after a file was cut short.
 
@@ -263,6 +285,9 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
 - `SFX_DUMP_DIR=/some/dir cargo test --release dump_ -- --ignored` writes every sound effect
   and music stem as a `.wav` to listen to.
 
+Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt --check`,
+`cargo clippy --all-targets` with no warnings allowed, and `cargo test`.
+
 `DECISIONS.md` records each choice the brief left open, and why.
 
 ## Project layout
@@ -289,8 +314,8 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
 - `src/fx.rs`: motion: the sweep's wave, sprigs, holes, cracks, the counter and the wash
   from one theme to the next (unit tested).
 - `src/theme.rs`: the eight themes' palettes (contrast unit tested).
-- `src/progress.rs`: the stats, theme unlocks, gallery and replays kept across games (unit
-  tested).
+- `src/progress.rs`: the stats, theme unlocks, gallery, replays and the game in progress,
+  kept across games (unit tested).
 - `src/synth.rs`: procedural sound effects and WAV encoding (unit tested).
 - `src/music.rs`: procedural music: harmony, melody and the four stems (unit tested).
 - `src/audio.rs`: plays effects for game events and mixes the music stems.
@@ -301,9 +326,12 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
   Android.
 - `src/dev.rs`: the screenshot and seed hooks above.
 - `assets/fonts/`: the bundled Barlow and its license.
-- `linux/`: the menu entry (`mines.desktop`) and `install.sh`.
+- `linux/`: the menu entry (`mines.desktop`), `install.sh`, and `package.sh` for the release
+  package.
 - `android/`: the launcher icon (`icon.svg`, rendered into `res/`), the build image
-  (`Dockerfile`) and `build-apk.sh`.
+  (`Dockerfile`), `build-apk.sh`, and `sign-apk.sh` for a release.
+- `docs/`: the design notes, how boards are generated, and the screenshots above.
+- `.github/workflows/ci.yml`: the checks run on every push.
 
 ## License
 
