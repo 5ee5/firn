@@ -377,3 +377,8 @@ came up.
     don't let one app wake another.
 106. **The title says so once,** on the Stats button ("4 old games added"), until Stats is opened.
     Records that change by themselves should say why.
+107. **On Android the button downloads the newest APK, through the browser.** 100 still holds: the
+    game doesn't go online. Updating inside it would need permission for the internet and for
+    installing apps. The link names no version, so each release must have the file as `firn.apk`.
+    The button says "Get newest", since it downloads at once, and may fetch the version you
+    already have.

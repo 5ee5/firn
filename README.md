@@ -93,8 +93,9 @@ Ready-made builds for Android and Linux are on the
 - **Screens:**
   - a title screen that writes the name in swept ice, with the boards, the daily lake,
     Play a code, Gallery, Themes and Stats, and off to the side **Updates**, which says which
-    version you have and opens the releases page in your browser. The game never goes online
-    itself, so it can't tell you when there's a new version;
+    version you have and opens the releases page in your browser. On Android it's **Get
+    newest**, and your browser downloads the newest APK for you to open. The game never goes
+    online itself, so it can't tell you whether that's newer than yours;
   - **Gallery:** your six best cleared lakes, the hardest and fastest first, each kept as its
     mines and hung as a small picture in the theme it was cleared in, with its time, 3BV and
     date;
@@ -172,6 +173,11 @@ press **Copy my records**, then open Stats here and press **Bring my records ove
 It's done once. A game left part way in the old app doesn't come along. Later versions
 install over this one as usual.
 
+**To update,** press **Get newest** on the title screen, then open the file your browser has
+downloaded. The browser may warn that an APK can be harmful, as it does for any, and the first
+time Android asks you to allow installing from there. It only takes an update signed with the
+same key as the app you have.
+
 Edges are antialiased where the phone's GPU offers it and plain where it doesn't (the
 emulator's software renderer, for one).
 
@@ -215,6 +221,10 @@ giving to anyone else. For that, sign with a key of your own:
 It builds the APK unsigned, then aligns, signs and checks it with the tools in the image,
 and leaves `target/android-artifacts/release/apk/firn-VERSION.apk`.
 
+The same file is in `for-release/firn.apk` beside it. **Every release needs that one, under
+that name:** the **Get newest** button downloads `firn.apk` from the newest release, and finds
+nothing if it isn't there.
+
 - **The key is `~/.config/firn-android/release.keystore`** (set `FIRN_KEYSTORE` to keep it
   elsewhere). The first run makes it and asks you to choose a password; later runs ask for
   that password. `FIRN_KEYSTORE_PASSWORD` gives it without the prompt, for scripts.
@@ -253,7 +263,7 @@ the click back.
 | C | On the title: play a code. On the results: copy the lake's code |
 | 1 to 6, D | On the title: Beginner, Intermediate, Expert, Custom, Hard Intermediate, Hard Expert, the daily lake |
 | G, T, S | On the title: Gallery, Themes, Stats |
-| U | On the title: Updates |
+| U | On the title: Updates (Get newest on Android) |
 | 1 to 8 | On the Themes page: choose a theme |
 | Left and right | On the Stats page: the other tabs |
 | Up and down | On the Stats page's Daily tab: the month before, the month after |

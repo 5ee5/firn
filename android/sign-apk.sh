@@ -4,6 +4,11 @@
 # fine for your own phone and nothing else.) Extra arguments go to
 # `cargo quad-apk build --release`.
 #
+# The same file is also left as for-release/firn.apk beside it. Put that one on the
+# releases page, under that name: the game's "Get newest" button downloads firn.apk
+# from the newest release. It has a folder of its own so that it isn't mistaken for
+# build-apk.sh's firn.apk, which has the debug key.
+#
 # The key is $FIRN_KEYSTORE (default ~/.config/firn-android/release.keystore).
 # The first run makes it and asks for a password to protect it; later runs ask
 # for that password. Keep the file and the password safe, and keep a copy
@@ -109,6 +114,9 @@ KEYSTORE_PASSWORD="$password" docker run --rm \
                --ks-pass env:KEYSTORE_PASSWORD --out "$OUT/firn-$VERSION.apk" "$OUT/aligned.apk"
            rm -f "$OUT/aligned.apk" "$OUT/firn.apk"
            apksigner verify --print-certs "$OUT/firn-$VERSION.apk" | head -n 2
+           mkdir -p "$OUT/for-release"
+           cp "$OUT/firn-$VERSION.apk" "$OUT/for-release/firn.apk"
            chown -R "$OWNER" target'
 
 echo "Signed: $out/firn-$version.apk"
+echo "For the releases page: $out/for-release/firn.apk"

@@ -72,9 +72,6 @@ fn time_seed() -> u64 {
         .unwrap_or(0x5eed)
 }
 
-/// Where the newest version is to be had.
-const RELEASES: &str = "https://github.com/5ee5/firn/releases/latest";
-
 /// How long "Copied" shows, in seconds.
 const COPIED_FOR: f32 = 2.0;
 
@@ -651,7 +648,7 @@ async fn main() {
                     None if tapped(TitleItem::Themes) || keys.themes => app.go(Screen::Themes),
                     None if tapped(TitleItem::Stats) || keys.stats => app.go(Screen::Stats),
                     None if controls.tapped_in(l.updates()) || keys.updates => {
-                        app.no_browser = !platform::open_page(RELEASES);
+                        app.no_browser = !platform::open_page(platform::UPDATES.1);
                         let sfx = [Sfx::Button, Sfx::Refuse][usize::from(app.no_browser)];
                         app.audio.play(sfx, 0.6);
                     }

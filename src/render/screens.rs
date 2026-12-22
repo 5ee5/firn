@@ -482,7 +482,8 @@ impl Renderer {
         } else {
             version
         };
-        self.button_two(l.updates(), "Updates", sub, Face::Snow, 1.0, l, view);
+        let updates = crate::platform::UPDATES.0;
+        self.button_two(l.updates(), updates, sub, Face::Snow, 1.0, l, view);
         if !l.tall {
             // The shore stays quiet: the name, what the game is, and the keys.
             let h = l.hud;

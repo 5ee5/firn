@@ -233,6 +233,19 @@ pub fn records_waiting() -> bool {
     android::clip_label().as_deref() == Some(crate::records::LABEL)
 }
 
+/// What the title's button for a newer version says, and what it opens: here, the page of the
+/// newest release.
+#[cfg(not(target_os = "android"))]
+pub const UPDATES: (&str, &str) = ("Updates", "https://github.com/5ee5/firn/releases/latest");
+
+/// On a phone it's the APK itself, which the browser downloads. GitHub finds the newest release
+/// by itself, but only if every release has a file of just this name.
+#[cfg(target_os = "android")]
+pub const UPDATES: (&str, &str) = (
+    "Get newest",
+    "https://github.com/5ee5/firn/releases/latest/download/firn.apk",
+);
+
 /// Opens `url` in the player's browser. Returns whether there was one to ask.
 #[cfg(not(target_os = "android"))]
 pub fn open_page(url: &str) -> bool {
