@@ -117,6 +117,9 @@ pub struct View {
     pub reduced: bool,
     pub vibrate: bool,
     pub questions: bool,
+    pub racing: bool,
+    /// How much of the lake the best game had swept by now, 0 to 1, if it's being raced.
+    pub rival: Option<f32>,
     /// Playing with a finger: no key hints, taps instead of clicks.
     pub touch: bool,
     /// The Sweep / Mark switch is on Mark.

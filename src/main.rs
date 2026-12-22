@@ -11,6 +11,7 @@ mod layout;
 mod music;
 mod platform;
 mod progress;
+mod race;
 mod render;
 mod save;
 mod synth;
@@ -26,6 +27,7 @@ use crate::core::{code, daily, Action, Cell, Difficulty, Game, Phase};
 use crate::input::{Controls, Kind};
 use crate::layout::{Button, CodeItem, CustomItem, Layout, ResultItem, StatsTab, TitleItem};
 use crate::progress::{Keeper, News, Replay};
+use crate::race::Race;
 use crate::render::{Screen, View};
 use crate::save::Save;
 use crate::synth::Sfx;
@@ -135,6 +137,8 @@ struct App {
     counted: bool,
     news: Option<News>,
     watching: Option<Playback>,
+    /// The best game of this kind as it was when this one began, to race.
+    rival: Option<Race>,
     /// Sounds to play in a moment: the good news comes with the results card.
     later: Vec<(f32, Sfx)>,
 }
@@ -170,6 +174,7 @@ impl App {
             counted: false,
             news: None,
             watching: None,
+            rival: None,
             later: Vec::new(),
         }
     }
@@ -214,6 +219,8 @@ impl App {
         self.count();
         self.zoom = Zoom::fit(game.spec.width, game.spec.height);
         self.fx.reset(game.mines_left());
+        let rival = self.keeper.replay(game.difficulty, self.day);
+        self.rival = rival.map(Race::against);
         self.game = game;
         self.fresh = true;
         self.cursor = None;
@@ -242,8 +249,8 @@ impl App {
             self.keeper.finish(&game, self.fx.theme(), now());
             return;
         }
-        self.show(game);
         self.day = kept.day;
+        self.show(game);
         // Showing a board lets go of the one before; this is still the one to come back to.
         self.keeper.keep(&self.game, self.day);
     }
@@ -725,6 +732,9 @@ async fn main() {
         if switched(Button::Questions) {
             app.save.questions = !app.save.questions;
         }
+        if switched(Button::Race) {
+            app.save.race = !app.save.race;
+        }
         if app.save != before {
             app.audio.muted = app.save.muted;
             app.audio.music_on = app.save.music;
@@ -803,6 +813,15 @@ async fn main() {
             reduced: app.save.reduced_motion,
             vibrate: app.save.vibrate,
             questions: app.save.questions,
+            racing: app.save.race,
+            rival: app
+                .rival
+                .as_ref()
+                .filter(|_| app.save.race && app.watching.is_none())
+                .map(|r| match app.game.phase {
+                    Phase::Ready => 0.0,
+                    _ => r.at(app.game.time),
+                }),
             touch,
             marking: app.marking,
             cursor: app.cursor.filter(|_| app.keyboard && live),

@@ -565,6 +565,15 @@ pub struct Replay {
     pub time: f32,
     pub mines: Vec<bool>,
     pub moves: Vec<Move>,
+    /// Seconds into the game each move was made.
+    pub times: Vec<f32>,
+}
+
+/// Times for `n` moves over a game of `time` seconds when nobody wrote them down, as 0.1.0
+/// didn't: evenly spread, from the first at once to the last at the end.
+fn spread(n: usize, time: f32) -> Vec<f32> {
+    let gap = time / n.saturating_sub(1).max(1) as f32;
+    (0..n).map(|i| i as f32 * gap).collect()
 }
 
 /// What a file of `key=value` lines gives for `key`.
@@ -609,6 +618,7 @@ impl Replay {
             time: game.time,
             mines: (0..field.len()).map(|i| field.is_mine(i)).collect(),
             moves: game.moves.clone(),
+            times: game.times.clone(),
         })
     }
 
@@ -632,15 +642,17 @@ impl Replay {
             .iter()
             .map(|m| format!("{}{}", kind_letter(m.kind), m.cell))
             .collect();
+        let times: Vec<String> = self.times.iter().map(|t| format!("{t:.2}")).collect();
         format!(
-            "difficulty={}\nseed={}\nsize={}x{}\ntime={}\nmines={}\nmoves={}\n",
+            "difficulty={}\nseed={}\nsize={}x{}\ntime={}\nmines={}\nmoves={}\ntimes={}\n",
             self.difficulty.key(),
             self.seed,
             self.width,
             self.height,
             self.time,
             mines_to_hex(&self.mines),
-            moves.join(" ")
+            moves.join(" "),
+            times.join(" ")
         )
     }
 
@@ -658,6 +670,15 @@ impl Replay {
                 Some(Move { kind, cell })
             })
             .collect::<Option<Vec<Move>>>()?;
+        // Times that aren't there, or don't make sense, are made up; the moves still play.
+        let times = value("times")
+            .and_then(|v| {
+                let times = v.split_whitespace().map(|t| t.parse::<f32>().ok());
+                times.collect::<Option<Vec<f32>>>()
+            })
+            .filter(|t| t.len() == moves.len())
+            .filter(|t| t.iter().all(|t| (0.0..1e7).contains(t)) && t.is_sorted())
+            .unwrap_or_else(|| spread(moves.len(), time));
         (time.is_finite() && time >= 0.0).then_some(Self {
             difficulty: Difficulty::from_key(value("difficulty")?)?,
             seed: value("seed")?.parse().ok()?,
@@ -666,6 +687,7 @@ impl Replay {
             time,
             mines: mines_from_hex(value("mines")?, width * height)?,
             moves,
+            times,
         })
     }
 }
@@ -696,6 +718,7 @@ impl Kept {
                 time: game.time,
                 mines: (0..field.len()).map(|i| field.is_mine(i)).collect(),
                 moves: game.moves.clone(),
+                times: game.times.clone(),
             },
             day,
             assisted: game.assisted,
@@ -711,6 +734,7 @@ impl Kept {
             return None;
         }
         g.time = self.so_far.time;
+        g.times = self.so_far.times.clone();
         g.assisted = self.assisted;
         g.toggle_pause();
         // Nothing of this happened just now: no sounds, no motion.
@@ -1003,6 +1027,11 @@ mod tests {
                       moves=f0 s35\n";
         let r = Replay::parse(replay).and_then(Replay::checked).unwrap();
         assert_eq!((r.moves.len(), r.time), (2, 7.5));
+        // When its moves were made isn't known: evenly spread, then.
+        assert_eq!(r.times, [0.0, 7.5]);
+        assert!(Replay::parse(&r.format()) == Some(r));
+        let kept = Kept::parse(&(replay.replace("f0 s35", "f0") + "day=20804\n")).unwrap();
+        assert_eq!((kept.so_far.times.len(), kept.day), (1, 20_804));
     }
 
     #[test]
@@ -1402,6 +1431,45 @@ mod tests {
         assert!(!k.finish(&g, 0, when).unwrap().best);
         assert!(k.replay(Expert, day).is_none());
         assert_eq!((k.gallery.0.len(), k.progress.tally(Expert).wins), (1, 1));
+    }
+
+    #[test]
+    fn a_kept_game_remembers_when_its_moves_were_made() {
+        let mut g = part_way(5);
+        g.update(4.0);
+        let i = (0..81).find(|&i| g.cell(i) == Cell::Hidden).unwrap();
+        g.mark(i, false);
+        let times = g.times.clone();
+        assert_eq!(times.len(), g.moves.len());
+        assert!(times[times.len() - 1] >= 4.0);
+        let back = Kept::parse(&Kept::of(&g, 1).unwrap().format()).unwrap();
+        let mut back = back.game().unwrap();
+        assert_eq!(back.times, times);
+        // And goes on from there.
+        back.toggle_pause();
+        back.update(1.0);
+        back.mark(i, false);
+        assert_eq!(back.times.last(), Some(&back.time));
+    }
+
+    #[test]
+    fn times_that_make_no_sense_are_made_up() {
+        let good = Replay::of(&won(Beginner, 3)).unwrap();
+        let text = good.format();
+        let line = text.lines().find(|l| l.starts_with("times=")).unwrap();
+        let even = spread(good.moves.len(), good.time);
+        for bad in [
+            "times=",
+            "times=1 2",
+            "times=x",
+            &line.replacen("0.00", "NaN", 1),
+        ] {
+            let r = Replay::parse(&text.replace(line, bad)).unwrap();
+            assert_eq!(r.times, even, "{bad}");
+            assert!(r.checked().is_some());
+        }
+        assert_eq!(spread(1, 9.0), [0.0]);
+        assert!(spread(0, 9.0).is_empty());
     }
 
     #[test]

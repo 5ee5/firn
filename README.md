@@ -51,6 +51,9 @@ Ready-made builds for Android and Linux are on the
   that prove it, as few of them as will do. It doesn't sweep the cell for you. A game with a
   hint in it is marked "assisted": it counts in your stats like any other, but sets no best
   time and gets no gallery place or replay.
+- **Race your best** (off by default, on the pause screen): a thin line fills as you sweep, and
+  a red post on it shows how far your best game of that kind had got by the same time. The
+  daily lake races today's best. Custom boards keep no best game, so they have no race.
 - **Marks:** a sprig on thin ice; optionally a `?` drawn in the snow (off by default, on the
   pause screen). The counter shows the sprigs you have left.
 - **Sweeping round a number** (chording): once a number has as many sprigs round it as it
@@ -99,8 +102,8 @@ Ready-made builds for Android and Linux are on the
     played and won, the current and longest run of wins, the best and average time, and 3BV a
     second (see below), with **Watch** to play back your best game of that kind move by move.
     The Daily tab has the calendar, back to the first day you cleared;
-  - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate and Question
-    marks toggles;
+  - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate, Question marks
+    and Race your best toggles;
   - a results card with the time, the best time, 3BV, 3BV a second, the moves made, the board's
     code and any theme just unlocked, and "See the lake" to put the card aside.
 - **3BV** is the fewest clicks a board can be cleared in with no marks; 3BV a second is how
@@ -278,8 +281,8 @@ Beside it, also as plain text: `progress` (the stats for each kind of board, the
 lake's best time and the theme chosen), `gallery` (one line per lake) and `replay-beginner`,
 `replay-intermediate`, `replay-expert`, `replay-hard-intermediate`, `replay-hard-expert` and
 `replay-daily` (the best game of each kind: its
-mines and its moves) and `game` (the game in progress, if there is one: its mines, its
-moves so far and its clock). A game counts from its first sweep. Starting a new lake or going
+mines, its moves and when each was made) and `game` (the game in progress, if there is one: its
+mines, its moves so far and its clock). A game counts from its first sweep. Starting a new lake or going
 to the title gives up the one in progress, which counts as lost; closing the game keeps it
 for next time. Custom boards have stats but no best time, gallery place or replay, and don't unlock
 themes. A replay is played through when it's loaded and dropped if it doesn't end in a

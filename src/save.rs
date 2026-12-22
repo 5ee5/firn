@@ -25,6 +25,8 @@ pub struct Save {
     pub vibrate: bool,
     /// Question marks as a third mark after a sprig.
     pub questions: bool,
+    /// A line showing how far the best game was at the same time.
+    pub race: bool,
     /// The board last played, which Enter starts.
     pub difficulty: Difficulty,
     /// The player's own board.
@@ -40,6 +42,7 @@ impl Save {
             reduced_motion,
             vibrate: true,
             questions: false,
+            race: false,
             difficulty: Difficulty::Beginner,
             custom: Spec::custom(12, 12, 24),
         }
@@ -65,6 +68,7 @@ impl Save {
                 "reduced_motion" => s.reduced_motion = flag(value).unwrap_or(s.reduced_motion),
                 "vibrate" => s.vibrate = flag(value).unwrap_or(s.vibrate),
                 "questions" => s.questions = flag(value).unwrap_or(s.questions),
+                "race" => s.race = flag(value).unwrap_or(s.race),
                 "difficulty" => s.difficulty = Difficulty::from_key(value).unwrap_or(s.difficulty),
                 "custom_width" => w = value.parse().unwrap_or(w),
                 "custom_height" => h = value.parse().unwrap_or(h),
@@ -80,13 +84,14 @@ impl Save {
     pub fn format(&self) -> String {
         let b = |v: bool| u8::from(v);
         format!(
-            "muted={}\nmusic={}\nreduced_motion={}\nvibrate={}\nquestions={}\ndifficulty={}\n\
+            "muted={}\nmusic={}\nreduced_motion={}\nvibrate={}\nquestions={}\nrace={}\ndifficulty={}\n\
              custom_width={}\ncustom_height={}\ncustom_mines={}\n",
             b(self.muted),
             b(self.music),
             b(self.reduced_motion),
             b(self.vibrate),
             b(self.questions),
+            b(self.race),
             self.difficulty.key(),
             self.custom.width,
             self.custom.height,
@@ -153,6 +158,7 @@ mod tests {
             reduced_motion: true,
             vibrate: false,
             questions: true,
+            race: true,
             difficulty: Difficulty::Expert,
             custom: Spec::custom(20, 14, 50),
         };

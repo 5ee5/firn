@@ -26,6 +26,8 @@ pub enum Button {
     Motion,
     /// Question marks as a third mark after a flag.
     Questions,
+    /// The line that sets this game against the best one.
+    Race,
     /// Touch screens only.
     Vibrate,
     Title,
@@ -255,6 +257,13 @@ impl Layout {
         (self.unit * 3.2).max(self.tap)
     }
 
+    /// Where the race line goes in the tall layout: between the counters and the lake.
+    pub fn race_line(&self) -> Rect {
+        let h = self.unit * 0.24;
+        let y = (self.hud.bottom() + self.lake.y) / 2.0 - h / 2.0;
+        Rect::new(self.hud.x, y, self.hud.w, h)
+    }
+
     /// The two halves of the Sweep / Mark switch.
     pub fn mode_halves(&self) -> Option<[Rect; 2]> {
         self.mode.map(|r| {
@@ -338,31 +347,17 @@ impl Layout {
         )
     }
 
-    /// The pause screen's card.
-    pub fn pause_card(&self, vibrate: bool) -> Rect {
-        self.card(Self::pause_rows(vibrate), 3.2).0
-    }
-
-    fn pause_rows(vibrate: bool) -> f32 {
-        if vibrate {
-            6.0
-        } else {
-            5.0
-        }
-    }
-
-    /// The pause screen's buttons under its heading: carry on, a new lake, the settings two
-    /// by two, and back to the title. `vibrate` (touch screens) adds a switch.
-    pub fn pause_buttons(&self, vibrate: bool) -> Vec<(Button, Rect)> {
+    /// The pause screen's rows: carry on, a new lake or the title, then the settings, two by
+    /// two. `vibrate` (touch screens) adds a switch.
+    fn pause_rows(vibrate: bool) -> &'static [&'static [Button]] {
         use Button::*;
-        let (card, bh) = self.card(Self::pause_rows(vibrate), 3.2);
-        let rows: &[&[Button]] = if vibrate {
+        if vibrate {
             &[
                 &[Resume],
                 &[Restart, Title],
                 &[Sound, Music],
                 &[Motion, Vibrate],
-                &[Questions],
+                &[Questions, Race],
             ]
         } else {
             &[
@@ -370,9 +365,25 @@ impl Layout {
                 &[Restart, Title],
                 &[Sound, Music],
                 &[Motion, Questions],
+                &[Race],
             ]
-        };
-        self.rows_from_foot(card, bh, rows).into_iter().collect()
+        }
+    }
+
+    /// The room the pause screen has for its heading, in units.
+    const PAUSE_HEAD: f32 = 4.0;
+
+    /// The pause screen's card.
+    pub fn pause_card(&self, vibrate: bool) -> Rect {
+        let rows = Self::pause_rows(vibrate).len() as f32;
+        self.card(rows, Self::PAUSE_HEAD).0
+    }
+
+    /// The pause screen's buttons, under its heading.
+    pub fn pause_buttons(&self, vibrate: bool) -> Vec<(Button, Rect)> {
+        let rows = Self::pause_rows(vibrate);
+        let (card, bh) = self.card(rows.len() as f32, Self::PAUSE_HEAD);
+        self.rows_from_foot(card, bh, rows)
     }
 
     /// How many lines the results card has room for above its buttons.
@@ -659,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn the_race_line_is_between_the_counters_and_the_lake() {
+        for l in layouts().filter(|l| l.tall) {
+            let r = l.race_line();
+            assert!(r.y > l.hud.bottom() && r.bottom() < l.lake.y, "{l:?}");
+            assert!(!overlap(r, l.pause) && r.w > l.unit * 20.0);
+        }
+    }
+
+    #[test]
     fn the_lake_gets_most_of_the_screen() {
         for l in layouts() {
             let share = l.lake.w * l.lake.h / (l.width * l.height);
@@ -877,9 +897,9 @@ mod tests {
                 .map(|b| b.0)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(false).len(), 7);
+        assert_eq!(names(false).len(), 8);
         assert!(!names(false).contains(&Button::Vibrate));
-        assert_eq!(names(true).len(), 8);
+        assert_eq!(names(true).len(), 9);
         assert!(names(true).contains(&Button::Vibrate));
     }
 

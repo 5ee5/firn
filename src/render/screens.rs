@@ -62,6 +62,27 @@ pub fn hint_line(h: &Hint) -> String {
     }
 }
 
+/// How far this game is, as a line filling up, and how far the best one was at the same time,
+/// as a post on it with a ribbon's colour.
+fn race_line(r: Rect, swept: f32, rival: f32, l: &Layout) {
+    let p = pal();
+    draw_rectangle(r.x, r.y, r.w, r.h, alpha(p.ink, 0.22));
+    draw_rectangle(r.x, r.y, r.w * swept.clamp(0.0, 1.0), r.h, p.ink);
+    let (w, h) = (l.unit * 0.3, r.h * 2.8);
+    let x = r.x + (r.w - w) * rival.clamp(0.0, 1.0);
+    let edge = (l.unit * 0.07).max(1.0);
+    let post = Rect::new(x, r.center().y - h / 2.0, w, h);
+    // An edge of shore keeps it apart from the line it stands on.
+    draw_rectangle(
+        post.x - edge,
+        post.y - edge,
+        post.w + 2.0 * edge,
+        post.h + 2.0 * edge,
+        p.shore,
+    );
+    draw_rectangle(post.x, post.y, post.w, post.h, p.ribbon);
+}
+
 impl Renderer {
     /// A card over the lake: bare ice in a bank of snow.
     pub(super) fn card(&self, r: Rect, l: &Layout) {
@@ -140,6 +161,9 @@ impl Renderer {
                 _ if game.assisted => Some("assisted".to_owned()),
                 best => best.map(|b| format!("best {}", format_time_exact(b))),
             };
+            if let Some(rival) = view.rival {
+                race_line(l.race_line(), game.swept(), rival, l);
+            }
             if let Some(label) = label {
                 let soft = alpha(p.ink, 0.75);
                 let y = base + ty.small * 1.15;
@@ -177,6 +201,23 @@ impl Renderer {
                 None => "time".to_owned(),
             };
             fit(&label, y, ty.small, Weight::Regular, soft);
+            if let Some(rival) = view.rival {
+                y += l.unit * 1.3;
+                race_line(
+                    Rect::new(h.x, y, h.w, l.unit * 0.24),
+                    game.swept(),
+                    rival,
+                    l,
+                );
+                y += ty.small * 1.7;
+                let percent = |v: f32| (v * 100.0).floor();
+                let text = format!(
+                    "you {:.0} % · your best {:.0} %",
+                    percent(game.swept()),
+                    percent(rival)
+                );
+                fit(&text, y, ty.small, Weight::Regular, soft);
+            }
 
             let lines: &[&str] = if view.watching {
                 &[]
@@ -584,6 +625,7 @@ impl Renderer {
                 Button::Music => (on_off("Music", view.music), switch(view.music)),
                 Button::Motion => (on_off("Motion", !view.reduced), switch(!view.reduced)),
                 Button::Vibrate => (on_off("Vibrate", view.vibrate), switch(view.vibrate)),
+                Button::Race => (on_off("Race your best", view.racing), switch(view.racing)),
                 Button::Questions => (
                     on_off("Question marks", view.questions),
                     switch(view.questions),

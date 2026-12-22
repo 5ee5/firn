@@ -326,3 +326,12 @@ came up.
     are left blank rather than marked missed, since nobody knows.
 92. **Missed days are struck through and cleared ones are filled,** so the calendar can be read
     without telling colours apart.
+93. **The race is by how much of the lake is swept,** which means the same on any board of a
+    kind. 3BV done so far would be fairer to a board with big openings, but nobody could see it
+    on the lake.
+94. **Race your best starts off.** The game is a calm one, and a line that's nearly always ahead
+    of you isn't for everyone.
+95. **Replays now hold when each move was made** (`times=`, to a hundredth). Older ones don't
+    say, so their moves are taken as evenly spread over the game, which is near enough until a
+    new best replaces them. The rival is the best game from before this one began, so a new best
+    doesn't end up racing itself on the results.

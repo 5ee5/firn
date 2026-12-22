@@ -114,6 +114,8 @@ pub struct Game {
     pub time: f32,
     /// Every move so far, in order.
     pub moves: Vec<Move>,
+    /// When each was made, by the game's clock.
+    pub times: Vec<f32>,
     /// Whether a hint was ever shown: such a game gets no best time, gallery place or replay.
     pub assisted: bool,
     /// The hint being shown, until the next move.
@@ -142,6 +144,7 @@ impl Game {
             paused: false,
             time: 0.0,
             moves: Vec::new(),
+            times: Vec::new(),
             assisted: false,
             hint: None,
             field: None,
@@ -436,6 +439,7 @@ impl Game {
 
     fn record(&mut self, kind: MoveKind, cell: usize) {
         self.moves.push(Move { kind, cell });
+        self.times.push(self.time);
         // The board is about to be another one.
         self.hint = None;
     }
