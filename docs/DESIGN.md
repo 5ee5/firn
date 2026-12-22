@@ -64,18 +64,34 @@ Each number keeps its hue in every theme, so they're learned once: 1 sky blue, 2
 4 violet, 5 amber, 6 aqua, 7 white, 8 pink. They're light on dark ice, tuned per theme. Colour is
 never the only signal: the figure itself is set large and bold.
 
+**Safe colours** swaps them for one set of eight in every theme: 1 periwinkle, 2 teal, 3 orange,
+4 yellow, 5 lime, 6 sand, 7 pale green, 8 pale cyan. Every theme's own set keeps to one
+lightness, so to someone without red or green cones two of the four commonest numbers look
+nearly the same. These were found by a search for the eight colours furthest apart in CIELAB
+that still read on every theme's ice, seen with ordinary sight and with each kind of cone
+missing (Machado and others' 2009 model), counting 1 to 4 most:
+
+| Closest two, over all four kinds of sight | 1 to 4 | 1 to 8 |
+| --- | --- | --- |
+| The themes' own numbers (Thaw's, for one) | 1.5 | 1.4 |
+| Safe colours | 33 | 20 |
+
+A difference of about 2 can only just be seen side by side.
+
 ### Contrast, tested for every theme
 Unit tests in `src/theme.rs` hold each palette to these WCAG ratios:
 
 | Pair | At least |
 | --- | --- |
-| Every number on ice, and on lit ice | 4.5 : 1 |
+| Every number, and every safe one, on ice and on lit ice | 4.5 : 1 |
 | Ink on sky and shore; frost on ice | 7 : 1 |
 | Ink on the tree line | 4.5 : 1 |
 | Snow against ice (covered or not?) | 3 : 1 |
 | The sprig and "?" on snow | 4.5 : 1 |
 | The ribbon on snow | 3 : 1 |
 | A button's label on its face | 4.5 : 1 |
+
+The safe colours are also held to those distances.
 
 ## The pieces
 All drawn in code.

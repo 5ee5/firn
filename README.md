@@ -102,12 +102,17 @@ Ready-made builds for Android and Linux are on the
     played and won, the current and longest run of wins, the best and average time, and 3BV a
     second (see below), with **Watch** to play back your best game of that kind move by move.
     The Daily tab has the calendar, back to the first day you cleared;
-  - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate, Question marks
-    and Race your best toggles;
+  - a pause screen that covers the lake, with switches for everything above and below that
+    can be switched;
   - a results card with the time, the best time, 3BV, 3BV a second, the moves made, the board's
     code and any theme just unlocked, and "See the lake" to put the card aside.
 - **3BV** is the fewest clicks a board can be cleared in with no marks; 3BV a second is how
   fast you cleared it by that measure, so times on easy and hard boards can be compared.
+- **Easier to see and to hold,** each with a switch on the pause screen:
+  - **Safe colours:** numbers in eight colours chosen to stay apart for colour-blind eyes, the
+    same in every theme;
+  - **Large numbers:** figures that nearly fill their cells;
+  - **Left-handed:** the Sweep / Mark switch, Show me and the pause button change sides.
 - **Reduced motion** makes every change instant. It's on the pause screen (or V), and
   `FIRN_REDUCED_MOTION=1` (or `0`) overrides it for one run. On Android it starts on when the
   system's "Remove animations" is on.
@@ -350,6 +355,7 @@ Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt
 - `src/fx.rs`: motion: the sweep's wave, sprigs, holes, cracks, the counter and the wash
   from one theme to the next (unit tested).
 - `src/theme.rs`: the eight themes' palettes (contrast unit tested).
+- `src/race.rs`: how far the best game had got at any moment, for Race your best.
 - `src/progress.rs`: the stats, theme unlocks, gallery, replays and the game in progress,
   kept across games (unit tested).
 - `src/synth.rs`: procedural sound effects and WAV encoding (unit tested).

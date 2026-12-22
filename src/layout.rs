@@ -28,6 +28,11 @@ pub enum Button {
     Questions,
     /// The line that sets this game against the best one.
     Race,
+    /// Numbers in colours that colour-blind eyes can tell apart.
+    SafeColours,
+    LargeNumbers,
+    /// The buttons on the other side.
+    LeftHanded,
     /// Touch screens only.
     Vibrate,
     Title,
@@ -154,6 +159,8 @@ pub struct Layout {
     pub hint: Rect,
     /// The Sweep / Mark switch, on touch screens.
     pub mode: Option<Rect>,
+    /// Everything is the other way round, for the left hand.
+    pub left_handed: bool,
 }
 
 impl Layout {
@@ -204,6 +211,7 @@ impl Layout {
             pause,
             hint,
             mode,
+            left_handed: false,
         }
     }
 
@@ -233,6 +241,26 @@ impl Layout {
             pause,
             hint,
             mode,
+            left_handed: false,
+        }
+    }
+
+    /// The same for the left hand, if `on`: left and right change places, so the switch, Show me
+    /// and the pause button are under the other thumb, and a wide window has its column on
+    /// the right.
+    pub fn left_handed(self, on: bool) -> Self {
+        if !on {
+            return self;
+        }
+        let turned = |r: Rect| Rect::new(self.width - r.right(), r.y, r.w, r.h);
+        Self {
+            hud: turned(self.hud),
+            lake: turned(self.lake),
+            pause: turned(self.pause),
+            hint: turned(self.hint),
+            mode: self.mode.map(turned),
+            left_handed: true,
+            ..self
         }
     }
 
@@ -264,13 +292,17 @@ impl Layout {
         Rect::new(self.hud.x, y, self.hud.w, h)
     }
 
-    /// The two halves of the Sweep / Mark switch.
+    /// The two halves of the Sweep / Mark switch, Sweep's first: on the left, or for the left
+    /// hand on the right.
     pub fn mode_halves(&self) -> Option<[Rect; 2]> {
         self.mode.map(|r| {
-            [
-                Rect::new(r.x, r.y, r.w / 2.0, r.h),
-                Rect::new(r.x + r.w / 2.0, r.y, r.w / 2.0, r.h),
-            ]
+            let left = Rect::new(r.x, r.y, r.w / 2.0, r.h);
+            let right = Rect::new(r.x + r.w / 2.0, r.y, r.w / 2.0, r.h);
+            if self.left_handed {
+                [right, left]
+            } else {
+                [left, right]
+            }
         })
     }
 
@@ -348,16 +380,17 @@ impl Layout {
     }
 
     /// The pause screen's rows: carry on, a new lake or the title, then the settings, two by
-    /// two. `vibrate` (touch screens) adds a switch.
+    /// two or three. `vibrate` (touch screens) adds a switch.
     fn pause_rows(vibrate: bool) -> &'static [&'static [Button]] {
         use Button::*;
         if vibrate {
             &[
                 &[Resume],
                 &[Restart, Title],
-                &[Sound, Music],
-                &[Motion, Vibrate],
-                &[Questions, Race],
+                &[Sound, Music, Vibrate],
+                &[Motion, Questions],
+                &[Race, LargeNumbers],
+                &[SafeColours, LeftHanded],
             ]
         } else {
             &[
@@ -365,7 +398,8 @@ impl Layout {
                 &[Restart, Title],
                 &[Sound, Music],
                 &[Motion, Questions],
-                &[Race],
+                &[Race, LargeNumbers],
+                &[SafeColours, LeftHanded],
             ]
         }
     }
@@ -635,6 +669,7 @@ mod tests {
         SCREENS
             .into_iter()
             .map(|(w, h, touch, dp)| Layout::new(w, h, touch, dp))
+            .flat_map(|l| [l, l.left_handed(true)])
     }
 
     #[test]
@@ -675,6 +710,25 @@ mod tests {
             let r = l.race_line();
             assert!(r.y > l.hud.bottom() && r.bottom() < l.lake.y, "{l:?}");
             assert!(!overlap(r, l.pause) && r.w > l.unit * 20.0);
+        }
+    }
+
+    #[test]
+    fn the_left_hand_gets_the_same_the_other_way_round() {
+        for l in layouts().filter(|l| !l.left_handed) {
+            let m = l.left_handed(true);
+            assert_eq!(l.left_handed(false), l);
+            // What was near one edge is as near the other.
+            for (a, b) in [(l.pause, m.pause), (l.hint, m.hint), (l.lake, m.lake)] {
+                assert!((a.x - (l.width - b.right())).abs() < 0.01);
+                assert_eq!((a.y, a.w, a.h), (b.y, b.w, b.h));
+            }
+            if let (Some([s, k]), Some([ms, mk])) = (l.mode_halves(), m.mode_halves()) {
+                assert!(s.x < k.x && ms.x > mk.x);
+                assert!(!l.tall || l.hint.x > k.x && m.hint.x < mk.x);
+            }
+            assert_eq!(l.tall, l.pause.x > l.width / 2.0);
+            assert_eq!(l.tall, m.pause.right() < l.width / 2.0);
         }
     }
 
@@ -897,9 +951,9 @@ mod tests {
                 .map(|b| b.0)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(false).len(), 8);
+        assert_eq!(names(false).len(), 11);
         assert!(!names(false).contains(&Button::Vibrate));
-        assert_eq!(names(true).len(), 9);
+        assert_eq!(names(true).len(), 12);
         assert!(names(true).contains(&Button::Vibrate));
     }
 

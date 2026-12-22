@@ -145,16 +145,23 @@ impl Renderer {
             // A bar: sprigs left, the time in the middle, the pause button at the end.
             let base = h.y + h.h / 2.0 + big * 0.34;
             let icon = big * 1.05;
-            sprig(vec2(h.x, h.y + (h.h - icon) / 2.0), icon, (3, 1), 1.0);
-            self.figures(&left, h.x + icon * 1.05, base, big, p.ink);
+            // At the end away from the pause button, whichever that is.
+            let x = if l.left_handed {
+                h.right() - icon * 1.05 - self.figures_width(&left, big)
+            } else {
+                h.x
+            };
+            sprig(vec2(x, h.y + (h.h - icon) / 2.0), icon, (3, 1), 1.0);
+            self.figures(&left, x + icon * 1.05, base, big, p.ink);
             let w = self.figures_width(&time, big);
             // Centred between the counter and the pause button when there's room.
-            let cx = if l.mode.is_some() {
-                (h.x + l.pause.x) / 2.0
-            } else {
+            let counter = icon * 1.05 + self.figures_width("99", big);
+            let cx = match (l.mode.is_some(), l.left_handed) {
+                (true, false) => (h.x + l.pause.x) / 2.0,
+                (true, true) => (l.pause.right() + h.right()) / 2.0,
                 // Show me is up here too, so there's less room: between the two of them.
-                let counter = h.x + icon * 1.05 + self.figures_width("99", big);
-                (counter + l.hint.x) / 2.0
+                (false, false) => (h.x + counter + l.hint.x) / 2.0,
+                (false, true) => (l.hint.right() + h.right() - counter) / 2.0,
             };
             self.figures(&time, cx - w / 2.0, base, big, p.ink);
             let label = match view.best {
@@ -350,7 +357,7 @@ impl Renderer {
     /// The Sweep / Mark switch: one pad of snow, the half in use lit by the lamp.
     fn mode_switch(&self, l: &Layout, sweep: Rect, mark: Rect, view: &View) {
         let p = pal();
-        let whole = Rect::new(sweep.x, sweep.y, sweep.w + mark.w, sweep.h);
+        let whole = Rect::new(sweep.x.min(mark.x), sweep.y, sweep.w + mark.w, sweep.h);
         let depth = l.unit * 0.28;
         let top = Rect::new(whole.x, whole.y, whole.w, whole.h - depth);
         slab(top, l.unit * 0.55, depth, p.snow, p.snow_shade);
@@ -625,6 +632,18 @@ impl Renderer {
                 Button::Music => (on_off("Music", view.music), switch(view.music)),
                 Button::Motion => (on_off("Motion", !view.reduced), switch(!view.reduced)),
                 Button::Vibrate => (on_off("Vibrate", view.vibrate), switch(view.vibrate)),
+                Button::SafeColours => (
+                    on_off("Safe colours", view.safe_colours),
+                    switch(view.safe_colours),
+                ),
+                Button::LargeNumbers => (
+                    on_off("Large numbers", view.large_numbers),
+                    switch(view.large_numbers),
+                ),
+                Button::LeftHanded => (
+                    on_off("Left-handed", view.left_handed),
+                    switch(view.left_handed),
+                ),
                 Button::Race => (on_off("Race your best", view.racing), switch(view.racing)),
                 Button::Questions => (
                     on_off("Question marks", view.questions),

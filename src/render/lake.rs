@@ -234,7 +234,7 @@ impl Renderer {
         if n == 0 {
             return;
         }
-        let size = s * 0.68;
+        let size = s * if self.large_numbers { 0.98 } else { 0.68 };
         let c = pal().numbers[usize::from(n - 1).min(7)];
         let mut buf = [0u8; 4];
         let glyph = char::from(b'0' + n).encode_utf8(&mut buf);

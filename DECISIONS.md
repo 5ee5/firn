@@ -335,3 +335,13 @@ came up.
     say, so their moves are taken as evenly spread over the game, which is near enough until a
     new best replaces them. The rival is the best game from before this one began, so a new best
     doesn't end up racing itself on the results.
+96. **One set of safe colours for all eight themes.** Every theme's ice is dark enough for the
+    same eight, so there's one set to learn and the lake, not the numbers, carries the theme.
+    One set serves all three kinds of colour blindness, so nobody has to know which is theirs.
+97. **Safe colours change the numbers only.** Everything else already differs in shape or
+    lightness: a sprig from a hole, snow from ice, a wrong sprig by its cross.
+98. **Left-handed is a full mirror.** Mark and Sweep change places on the switch as well, so
+    Sweep stays at the outer edge, under the thumb. In a wide window the whole column goes to the
+    right. Words still read from the left.
+99. **Sound, Music and Vibrate share a row on a phone's pause screen,** so that twelve buttons
+    fit a small phone and are still 48 dp high.

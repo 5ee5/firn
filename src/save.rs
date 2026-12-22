@@ -27,6 +27,12 @@ pub struct Save {
     pub questions: bool,
     /// A line showing how far the best game was at the same time.
     pub race: bool,
+    /// Numbers in colours that colour-blind eyes can tell apart.
+    pub safe_colours: bool,
+    /// Numbers that fill their cells.
+    pub large_numbers: bool,
+    /// The switch, Show me and the pause button on the other side.
+    pub left_handed: bool,
     /// The board last played, which Enter starts.
     pub difficulty: Difficulty,
     /// The player's own board.
@@ -43,6 +49,9 @@ impl Save {
             vibrate: true,
             questions: false,
             race: false,
+            safe_colours: false,
+            large_numbers: false,
+            left_handed: false,
             difficulty: Difficulty::Beginner,
             custom: Spec::custom(12, 12, 24),
         }
@@ -69,6 +78,9 @@ impl Save {
                 "vibrate" => s.vibrate = flag(value).unwrap_or(s.vibrate),
                 "questions" => s.questions = flag(value).unwrap_or(s.questions),
                 "race" => s.race = flag(value).unwrap_or(s.race),
+                "safe_colours" => s.safe_colours = flag(value).unwrap_or(s.safe_colours),
+                "large_numbers" => s.large_numbers = flag(value).unwrap_or(s.large_numbers),
+                "left_handed" => s.left_handed = flag(value).unwrap_or(s.left_handed),
                 "difficulty" => s.difficulty = Difficulty::from_key(value).unwrap_or(s.difficulty),
                 "custom_width" => w = value.parse().unwrap_or(w),
                 "custom_height" => h = value.parse().unwrap_or(h),
@@ -84,7 +96,8 @@ impl Save {
     pub fn format(&self) -> String {
         let b = |v: bool| u8::from(v);
         format!(
-            "muted={}\nmusic={}\nreduced_motion={}\nvibrate={}\nquestions={}\nrace={}\ndifficulty={}\n\
+            "muted={}\nmusic={}\nreduced_motion={}\nvibrate={}\nquestions={}\nrace={}\nsafe_colours={}\n\
+             large_numbers={}\nleft_handed={}\ndifficulty={}\n\
              custom_width={}\ncustom_height={}\ncustom_mines={}\n",
             b(self.muted),
             b(self.music),
@@ -92,6 +105,9 @@ impl Save {
             b(self.vibrate),
             b(self.questions),
             b(self.race),
+            b(self.safe_colours),
+            b(self.large_numbers),
+            b(self.left_handed),
             self.difficulty.key(),
             self.custom.width,
             self.custom.height,
@@ -159,6 +175,9 @@ mod tests {
             vibrate: false,
             questions: true,
             race: true,
+            safe_colours: true,
+            large_numbers: true,
+            left_handed: true,
             difficulty: Difficulty::Expert,
             custom: Spec::custom(20, 14, 50),
         };

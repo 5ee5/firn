@@ -441,7 +441,7 @@ impl App {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let renderer = render::Renderer::new(render::Fonts {
+    let mut renderer = render::Renderer::new(render::Fonts {
         bold: load_ttf_font_from_bytes(BOLD_FONT).ok(),
         regular: load_ttf_font_from_bytes(REGULAR_FONT).ok(),
     });
@@ -492,7 +492,8 @@ async fn main() {
             screen_height(),
             touch,
             platform::touch_px_per_dp(),
-        );
+        )
+        .left_handed(app.save.left_handed);
         if std::mem::take(&mut first_frame) {
             // The window's size is known now, so a board asked for at the start can be shaped.
             let wanted = dev::Shot::difficulty();
@@ -735,6 +736,15 @@ async fn main() {
         if switched(Button::Race) {
             app.save.race = !app.save.race;
         }
+        if switched(Button::SafeColours) {
+            app.save.safe_colours = !app.save.safe_colours;
+        }
+        if switched(Button::LargeNumbers) {
+            app.save.large_numbers = !app.save.large_numbers;
+        }
+        if switched(Button::LeftHanded) {
+            app.save.left_handed = !app.save.left_handed;
+        }
         if app.save != before {
             app.audio.muted = app.save.muted;
             app.audio.music_on = app.save.music;
@@ -814,6 +824,9 @@ async fn main() {
             vibrate: app.save.vibrate,
             questions: app.save.questions,
             racing: app.save.race,
+            safe_colours: app.save.safe_colours,
+            large_numbers: app.save.large_numbers,
+            left_handed: app.save.left_handed,
             rival: app
                 .rival
                 .as_ref()
@@ -847,7 +860,9 @@ async fn main() {
             news: app.news.clone(),
             watching: app.watching.is_some(),
         };
+        theme::use_safe_numbers(app.save.safe_colours);
         theme::set(app.fx.palette());
+        renderer.large_numbers = app.save.large_numbers;
         renderer.draw(&app.game, &l, &cam, &view, &app.fx, &app.keeper);
         if shot.as_mut().is_some_and(|s| s.after_frame()) {
             break;

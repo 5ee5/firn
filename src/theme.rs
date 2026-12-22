@@ -307,6 +307,20 @@ pub const THEMES: [Theme; 8] = [
     },
 ];
 
+/// The numbers 1 to 8 for colour-blind eyes, the same in every theme. They were searched for:
+/// as far apart as eight colours this light can be, to ordinary sight and with each of the
+/// three kinds of cone missing, 1 to 4 most of all. 1 is still blue and 3 still warm.
+pub const SAFE_NUMBERS: [Color; 8] = [
+    color_u8!(0xAD, 0xB8, 0xFF, 0xFF),
+    color_u8!(0x3C, 0xD5, 0xBB, 0xFF),
+    color_u8!(0xFA, 0xB0, 0x64, 0xFF),
+    color_u8!(0xEF, 0xF8, 0x1D, 0xFF),
+    color_u8!(0xAD, 0xCC, 0x0A, 0xFF),
+    color_u8!(0xD4, 0xBB, 0x8B, 0xFF),
+    color_u8!(0xD7, 0xFF, 0xCC, 0xFF),
+    color_u8!(0xAB, 0xFF, 0xFF, 0xFF),
+];
+
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(
         a.r + (b.r - a.r) * t,
@@ -354,6 +368,7 @@ impl Palette {
 
 thread_local! {
     static CURRENT: Cell<Palette> = const { Cell::new(THEMES[0].palette) };
+    static SAFE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The palette to draw with.
@@ -361,24 +376,112 @@ pub fn current() -> Palette {
     CURRENT.with(Cell::get)
 }
 
-/// Sets the palette to draw with, once a frame before drawing.
-pub fn set(p: Palette) {
+/// Sets the palette to draw with, once a frame before drawing. Its numbers give way to
+/// [`SAFE_NUMBERS`] if those were asked for.
+pub fn set(mut p: Palette) {
+    if SAFE.with(Cell::get) {
+        p.numbers = SAFE_NUMBERS;
+    }
     CURRENT.with(|c| c.set(p));
+}
+
+/// Whether to draw the numbers in [`SAFE_NUMBERS`] from the next [`set`] on.
+pub fn use_safe_numbers(on: bool) {
+    SAFE.with(|s| s.set(on));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn luminance(c: Color) -> f32 {
-        let lin = |v: f32| {
+    /// The light in `c`: red, green and blue, each 0 to 1.
+    fn linear(c: Color) -> [f32; 3] {
+        [c.r, c.g, c.b].map(|v| {
             if v <= 0.04045 {
                 v / 12.92
             } else {
                 ((v + 0.055) / 1.055).powf(2.4)
             }
+        })
+    }
+
+    fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    fn luminance(c: Color) -> f32 {
+        dot([0.2126, 0.7152, 0.0722], linear(c))
+    }
+
+    /// What light becomes to someone without the long, the middle or the short cones: Machado,
+    /// Oliveira and Fernandes, 2009, at full severity.
+    const BLIND: [(&str, [[f32; 3]; 3]); 3] = [
+        (
+            "protanopia",
+            [
+                [0.152286, 1.052583, -0.204868],
+                [0.114503, 0.786281, 0.099216],
+                [-0.003882, -0.048116, 1.051998],
+            ],
+        ),
+        (
+            "deuteranopia",
+            [
+                [0.367322, 0.860646, -0.227968],
+                [0.280085, 0.672501, 0.047413],
+                [-0.011820, 0.042940, 0.968881],
+            ],
+        ),
+        (
+            "tritanopia",
+            [
+                [1.255528, -0.076749, -0.178779],
+                [-0.078411, 0.930809, 0.147602],
+                [0.004733, 0.691367, 0.303900],
+            ],
+        ),
+    ];
+
+    /// CIELAB, where distance is roughly how different two colours look: 2 is just visible
+    /// side by side.
+    fn lab(light: [f32; 3]) -> [f32; 3] {
+        let f = |t: f32| {
+            if t > 216.0 / 24389.0 {
+                t.cbrt()
+            } else {
+                (24389.0 / 27.0 * t + 16.0) / 116.0
+            }
         };
-        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        let x = f(dot([0.4124564, 0.3575761, 0.1804375], light) / 0.95047);
+        let y = f(dot([0.2126729, 0.7151522, 0.0721750], light));
+        let z = f(dot([0.0193339, 0.119_192, 0.9503041], light) / 1.08883);
+        [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+    }
+
+    /// How far apart the two closest of `colours` are, to ordinary sight and with each kind of
+    /// cone missing, and to whom.
+    fn closest(colours: &[Color]) -> (f32, &'static str) {
+        let mut least = (f32::MAX, "nobody");
+        let ordinary = (
+            "ordinary sight",
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        );
+        for (who, m) in BLIND.into_iter().chain([ordinary]) {
+            let seen: Vec<[f32; 3]> = colours
+                .iter()
+                .map(|&c| lab(m.map(|row| dot(row, linear(c)).clamp(0.0, 1.0))))
+                .collect();
+            for (i, a) in seen.iter().enumerate() {
+                for b in &seen[..i] {
+                    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                    let d = dot(d, d).sqrt();
+                    if d < least.0 {
+                        least = (d, who);
+                    }
+                }
+            }
+        }
+        least
     }
 
     fn contrast(a: Color, b: Color) -> f32 {
@@ -405,6 +508,48 @@ mod tests {
                 hold(t.name, &format!("{} on lit ice", i + 1), n, p.ice_lit, 4.5);
             }
         }
+    }
+
+    #[test]
+    fn every_safe_number_reads_on_the_ice_in_every_theme() {
+        for t in &THEMES {
+            let p = &t.palette;
+            for (i, &n) in SAFE_NUMBERS.iter().enumerate() {
+                hold(t.name, &format!("safe {} on ice", i + 1), n, p.ice, 4.5);
+                hold(
+                    t.name,
+                    &format!("safe {} on lit ice", i + 1),
+                    n,
+                    p.ice_lit,
+                    4.5,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn safe_numbers_look_different_to_everyone() {
+        // 1 to 4 are nearly all the numbers there are, so they're the furthest apart.
+        let (few, who) = closest(&SAFE_NUMBERS[..4]);
+        assert!(few > 30.0, "{few} to {who}");
+        let (all, who) = closest(&SAFE_NUMBERS);
+        assert!(all > 19.0, "{all} to {who}");
+        // The themes' own don't do nearly as well, which is what these are for.
+        for t in &THEMES {
+            let (own, _) = closest(&t.palette.numbers[..4]);
+            assert!(own < 15.0, "{}: {own}", t.name);
+        }
+    }
+
+    #[test]
+    fn safe_numbers_take_the_place_of_any_themes() {
+        use_safe_numbers(true);
+        set(THEMES[3].palette);
+        assert_eq!(current().numbers, SAFE_NUMBERS);
+        assert_eq!(current().ice, THEMES[3].palette.ice);
+        use_safe_numbers(false);
+        set(THEMES[3].palette);
+        assert_eq!(current(), THEMES[3].palette);
     }
 
     #[test]

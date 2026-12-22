@@ -118,6 +118,9 @@ pub struct View {
     pub vibrate: bool,
     pub questions: bool,
     pub racing: bool,
+    pub safe_colours: bool,
+    pub large_numbers: bool,
+    pub left_handed: bool,
     /// How much of the lake the best game had swept by now, 0 to 1, if it's being raced.
     pub rival: Option<f32>,
     /// Playing with a finger: no key hints, taps instead of clicks.
@@ -161,6 +164,8 @@ pub struct View {
 
 pub struct Renderer {
     fonts: Fonts,
+    /// Numbers that nearly fill their cells.
+    pub large_numbers: bool,
 }
 
 /// Type sizes, in pixels, from the layout's unit.
@@ -186,7 +191,10 @@ impl Type {
 
 impl Renderer {
     pub fn new(fonts: Fonts) -> Self {
-        Self { fonts }
+        Self {
+            fonts,
+            large_numbers: false,
+        }
     }
 
     fn font(&self, w: Weight) -> Option<&Font> {
