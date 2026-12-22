@@ -3,7 +3,11 @@
 Every board Firn offers can be cleared from the first sweep **by logic alone**. You can still
 lose by sweeping the wrong cell, but never because the board left you nothing but a coin toss.
 
-The code is in `src/core/solver.rs` and `src/core/generate.rs`.
+There are two kinds of logic. Every board but the hard ones needs only the two **basic** rules
+below. A **hard** board can't be cleared with those, and has its own section
+[further down](#hard-boards).
+
+The code is in `src/core/solver.rs`, `src/core/groups.rs` and `src/core/generate.rs`.
 
 ## What "logic alone" means
 
@@ -57,7 +61,7 @@ A unit test tries every size of *A*, *S* and *B* up to four cells and every pair
 checks that the rule says exactly what is true in every possible arrangement of mines: nothing
 false, and nothing missed that two numbers could tell you.
 
-### What the solver doesn't do
+### What the basic solver doesn't do
 
 - It **doesn't count the mines left** on the whole board. Endgames that only resolve by "there
   are two mines left, so…" count as guesses, and such boards aren't offered.
@@ -65,8 +69,8 @@ false, and nothing missed that two numbers could tell you.
   and follow the consequences.
 - It **doesn't trust flags.** When it reads a game it uses open numbers only.
 
-So the promise is stronger than "a computer could solve it". At every point in every board there
-is a move that follows from one number, or from two neighbouring numbers.
+So the promise is stronger than "a computer could solve it". At every point in every board but
+the hard ones there is a move that follows from one number, or from two neighbouring numbers.
 
 ## The method
 
@@ -123,6 +127,83 @@ be slow and repairing is quick: a stuck board is usually stuck in two or three p
 About 3 % of an Expert board's deductions need rule 2; the rest follow from one number. Boards
 keep their usual character: an Expert board's 3BV averages 169, as random Expert boards do.
 
+## Hard boards
+
+Hard Intermediate and Hard Expert are the same sizes with the same mines, for people the basic
+rules no longer hold up. The hard solver uses the two rules above for as long as they go. When
+they're stuck it has two more, and like the basic ones they never suppose anything: a cell is
+called safe, or a mine, only when that's so in every arrangement of mines there could be.
+
+### Rule 3: a whole group of numbers
+
+Numbers that share covered cells, directly or by way of other numbers, form a **group**. Rule 3
+takes all the numbers of a group together and finds every cell that must be safe, or must be a
+mine, for all of them to be satisfied at once. Any two of them have already had their say by
+rule 2, so what it finds always takes **three numbers or more**.
+
+```
+ one mine in   a b
+ one mine in     b c          a and c are both mines or both safe. If they were safe,
+ three in      a   c d e      d and e would have to hold three. So a and c are mines
+                              and b is safe. No two of the three numbers say so.
+```
+
+### Rule 4: the mines left
+
+If no group says anything on its own, the count of mines left on the board is taken in as well.
+The mines in all the groups, and in the covered cells no number touches, must add up to it. This
+is the endgame's rule: "one mine left, and this pair has it, so that corner is safe".
+
+### How it's worked out
+
+A group can have a great many arrangements, far too many to list, so `groups.rs` doesn't list
+them. Cells that touch exactly the same numbers are put together, since only how many of them
+are mines matters. It goes through these blocks in order, keeping a set of *cases*: how many
+mines each number still in play needs, and with how many mines so far. Two ways of getting to
+the same case are one case from there on. A group is a thin line along the edge of the snow, so
+only a few numbers are in play at a time and the cases stay few.
+
+Going through it forwards and then backwards and joining the two in the middle gives, for every
+block and every number of mines in it, the totals the whole group can come to. If a block can
+only hold none, its cells are safe; if only as many as it has cells, they're mines. The totals
+are what rule 4 adds up.
+
+Together the four rules find **everything that's certain**. When the hard solver is stuck, there
+is no safe cell to be found by any reasoning at all, only by luck.
+
+### What makes a board hard
+
+Hard boards are drawn and repaired as above, with the hard solver in place of the basic one. A
+board that comes out of that is then kept only if
+
+- the basic solver, played from the same first cell, gets **stuck** on it before the end, and
+- the hard solver needed rule 3, a **whole group**, at least once.
+
+The second goes further than the first. Most boards the basic solver can't finish lack only a
+count of the last mines in the last corner: with the first test alone, 90 % of Hard Intermediate
+boards and 71 % of Hard Expert ones were like that, and played like any other board until the
+last few seconds.
+
+Up to 2,000 boards are drawn for one. If none of them will do, the board is made from one fixed
+seed instead, which a unit test has tried from every first cell of both sizes (736 of them). So
+a hard board, too, is certain to come. It has never been needed.
+
+| Board | Boards drawn, mean (worst) | Repairs, mean (worst) | Last resort | Time, mean (worst) |
+| --- | --- | --- | --- | --- |
+| Hard Intermediate, 2,000 boards | 70 (643) | 28 (239) | 0 | 9.0 ms (77 ms) |
+| Hard Expert, 1,000 | 12 (70) | 28 (179) | 0 | 8.8 ms (53 ms) |
+| Hard Expert upright, 1,000 | 12 (85) | 28 (231) | 0 | 9.0 ms (68 ms) |
+
+| Board | As drawn, unrepaired | Group deductions a board (most) | Also need the mines left | 3BV |
+| --- | --- | --- | --- | --- |
+| Hard Intermediate | 68.4 % | 1.06 (4) | 22.6 % | 67 |
+| Hard Expert | 15.1 % | 1.15 (4) | 27.6 % | 171 |
+| Hard Expert upright | 18.5 % | 1.16 (5) | 31.3 % | 171 |
+
+So a hard board has, as a rule, one place where you have to stop and think across a whole edge,
+and in about a quarter of them the end has to be counted out as well. The rest plays like the
+ordinary board, and by 3BV it's about the same length.
+
 ## The limit on custom boards
 
 A custom board may have at most **25 %** of its cells mined (Expert has 20.6 %). The generator
@@ -162,7 +243,16 @@ In `src/core/solver.rs`:
 - the fast solver, which only looks again where something changed, ends with exactly the same
   knowledge as a plain version that rescans the whole board after every step, on 300 boards of
   which some are solvable and some aren't;
-- a board and the same board on its side are solvable or not together.
+- a board and the same board on its side are solvable or not together;
+- **the hard solver is exactly right, by brute force:** on 6,000 small boards, wherever the two
+  basic rules are stuck, every arrangement of the mines is tried. What the hard solver concludes
+  must be what they all agree on, no more and no less: first by the numbers alone, then with the
+  mines left. Where it finds nothing, the arrangements agree on nothing;
+- on 300 boards up to Expert it never opens a mine, knows everything the basic one does, and
+  thinks harder exactly when the basic one doesn't finish.
+
+In `src/core/groups.rs`: the splitting into groups, a ring of three numbers that says what no two
+of them do, and the mines left settling chains, spare cells, and nothing when they can't.
 
 In `src/core/generate.rs`:
 
@@ -174,10 +264,15 @@ In `src/core/generate.rs`:
 - Expert upright is the wide board transposed;
 - a repair keeps the mine count and the clear zone;
 - the packed board is always solvable;
-- the classic boards never fall back on it.
+- the classic boards never fall back on it;
+- every hard board is cleared by the hard solver, needs a group, and stops the basic one: 440
+  boards of both sizes and both ways up. The same seed gives the same one, and one is pinned;
+- the hard boards' fixed seed works from every first cell.
 
 In `src/core/game.rs`:
 
 - a bot that sees only what a player sees, the open numbers, wins whole games through the game's
-  own moves with the two rules: 544 games across every difficulty and both orientations. The
-  record of each game then plays back to the same win.
+  own moves with the rules of the board's level: 664 games across every difficulty and both
+  orientations, 120 of them hard. The record of each game then plays back to the same win;
+- the same bot with only the two basic rules gets stuck part way through every hard board,
+  without ever losing, and with the hard rules carries on from there to win.

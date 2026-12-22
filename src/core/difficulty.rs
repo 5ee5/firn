@@ -1,4 +1,7 @@
-//! The boards on offer: their sizes, how many mines they hold, and the limits on a custom one.
+//! The boards on offer: their sizes, how many mines they hold, how hard they are to work out,
+//! and the limits on a custom one.
+
+use super::solver::Level;
 
 /// The size of a board and how many mines are under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,6 +19,9 @@ pub enum Difficulty {
     Custom,
     /// The day's board, an Intermediate one, the same for everyone.
     Daily,
+    /// The same sizes for experienced players: boards the basic rules can't clear.
+    HardIntermediate,
+    HardExpert,
 }
 
 /// A custom board's sides, in cells.
@@ -59,13 +65,17 @@ impl Spec {
 }
 
 impl Difficulty {
-    pub const ALL: [Difficulty; 5] = [
+    /// In the order the saves count them in, so new kinds go at the end.
+    pub const ALL: [Difficulty; Difficulty::COUNT] = [
         Difficulty::Beginner,
         Difficulty::Intermediate,
         Difficulty::Expert,
         Difficulty::Custom,
         Difficulty::Daily,
+        Difficulty::HardIntermediate,
+        Difficulty::HardExpert,
     ];
+    pub const COUNT: usize = 7;
 
     pub fn name(self) -> &'static str {
         match self {
@@ -74,6 +84,8 @@ impl Difficulty {
             Difficulty::Expert => "Expert",
             Difficulty::Custom => "Custom",
             Difficulty::Daily => "Daily",
+            Difficulty::HardIntermediate => "Hard Intermediate",
+            Difficulty::HardExpert => "Hard Expert",
         }
     }
 
@@ -85,6 +97,8 @@ impl Difficulty {
             Difficulty::Expert => "expert",
             Difficulty::Custom => "custom",
             Difficulty::Daily => "daily",
+            Difficulty::HardIntermediate => "hard-intermediate",
+            Difficulty::HardExpert => "hard-expert",
         }
     }
 
@@ -97,14 +111,24 @@ impl Difficulty {
         self as usize
     }
 
+    /// How deep the reasoning it asks for goes.
+    pub fn level(self) -> Level {
+        match self {
+            Difficulty::HardIntermediate | Difficulty::HardExpert => Level::Hard,
+            _ => Level::Basic,
+        }
+    }
+
     /// The board it plays on. `custom` is the player's own, and `tall` turns Expert on its
     /// side so it suits an upright screen.
     pub fn spec(self, custom: Spec, tall: bool) -> Spec {
         match self {
             Difficulty::Beginner => Spec::new(9, 9, 10),
-            Difficulty::Intermediate | Difficulty::Daily => Spec::new(16, 16, 40),
-            Difficulty::Expert if tall => Spec::new(16, 30, 99),
-            Difficulty::Expert => Spec::new(30, 16, 99),
+            Difficulty::Intermediate | Difficulty::Daily | Difficulty::HardIntermediate => {
+                Spec::new(16, 16, 40)
+            }
+            Difficulty::Expert | Difficulty::HardExpert if tall => Spec::new(16, 30, 99),
+            Difficulty::Expert | Difficulty::HardExpert => Spec::new(30, 16, 99),
             Difficulty::Custom => Spec::custom(custom.width, custom.height, custom.mines),
         }
     }
@@ -124,6 +148,15 @@ mod tests {
         assert_eq!(Expert.spec(ANY, false), Spec::new(30, 16, 99));
         assert_eq!(Expert.spec(ANY, true), Expert.spec(ANY, false).turned());
         assert_eq!(Custom.spec(ANY, true), ANY);
+        for tall in [false, true] {
+            assert_eq!(
+                HardIntermediate.spec(ANY, tall),
+                Intermediate.spec(ANY, tall)
+            );
+            assert_eq!(HardExpert.spec(ANY, tall), Expert.spec(ANY, tall));
+        }
+        let hard = Difficulty::ALL.map(|d| d.level() == Level::Hard);
+        assert_eq!(hard, [false, false, false, false, false, true, true]);
     }
 
     #[test]

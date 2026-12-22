@@ -266,3 +266,19 @@ came up.
     the same, so the numbers never run backwards.
 73. **`linux/install.sh` clears away what the old name installed,** if the `mines.desktop` it
     finds is Firn's.
+74. **The hard solver finds everything that's certain,** not some list of advanced patterns. It
+    takes whole connected groups of numbers, then the mines left. "Hard, but never a guess" is
+    then exactly true: when it's stuck, no reasoning would do. It could also be tested against
+    brute force for equality, not only for making no mistakes.
+75. **A hard board must need a whole group of numbers, not just the last count.** The brief asks
+    that the basic solver gets stuck and the hard one doesn't. Measured, that alone gave boards
+    of which 71 to 90 % lacked only "one mine left" in the last corner. Requiring a group as
+    well is stricter than asked, still does what was asked, and costs about 9 ms a board.
+76. **Hard boards' last resort is a fixed seed tried from every first cell.** The packed board
+    that ends the matter for the others is solvable but as easy as they come.
+77. **Hard boards are kinds of their own in every record,** and count towards the themes as
+    harder versions of what they are: clearing a Hard Expert lake opens Northern Lights as an
+    Expert one does. There's no hard daily lake and no hard custom one: they weren't asked for,
+    and a hard board couldn't be promised at every custom size.
+78. **The Stats page has tabs: Lakes, Hard and Daily.** Seven rows with a Watch button each
+    don't fit a small phone at a finger's size. The other pages keep one view.

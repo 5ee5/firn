@@ -1,8 +1,10 @@
-//! A solver that plays the way a careful person does, with two rules and no guessing. A board
-//! is only offered if this solver clears it (see `generate.rs` and docs/GENERATION.md).
+//! Two solvers that play the way a careful person does, with no guessing. A board is only
+//! offered if one of them clears it (see `generate.rs` and docs/GENERATION.md).
 //!
 //! It knows what a player knows: the numbers on open cells. Each open number is a
 //! *constraint*: of the covered cells round it, exactly so many are mines.
+//!
+//! The basic solver has two rules:
 //!
 //! 1. **One number.** If a number already has all its mines, the rest of its neighbours are
 //!    safe. If it needs as many mines as it has covered neighbours, they're all mines.
@@ -14,11 +16,27 @@
 //!
 //! It never counts the mines left on the whole board, and never tries a guess to see what
 //! follows.
+//!
+//! The hard solver turns to two more when those are stuck (see `groups.rs`):
+//!
+//! 3. **A whole group.** All the numbers joined by the cells they share, taken together.
+//! 4. **The mines left.** All the groups and the untouched cells against the count of mines
+//!    left on the board.
 
 use std::collections::VecDeque;
 
 use super::field::{neighbours, within, Field};
 use super::game::Game;
+use super::groups;
+
+/// How deep the reasoning goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// One number, or two together.
+    Basic,
+    /// Those, whole groups of numbers, and the mines left.
+    Hard,
+}
 
 /// What's known about a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +56,10 @@ pub enum Rule {
     Single,
     /// From two numbers together.
     Pair,
+    /// From a whole group of numbers: three or more, since any two have had their say.
+    Group,
+    /// From every number and the mines left on the board.
+    Total,
 }
 
 /// One deduction: these cells are safe and these are mines.
@@ -58,15 +80,27 @@ pub struct View {
 
 /// The covered neighbours of a number, and how many of them are mines.
 #[derive(Clone, Copy, Debug)]
-struct Constraint {
+pub struct Constraint {
     cells: [usize; 8],
     len: usize,
-    mines: usize,
+    pub mines: usize,
 }
 
 impl Constraint {
-    fn cells(&self) -> &[usize] {
+    pub fn cells(&self) -> &[usize] {
         &self.cells[..self.len]
+    }
+
+    /// `cells`, at most eight, holding `mines`.
+    #[cfg(test)]
+    pub fn new(cells: &[usize], mines: usize) -> Self {
+        let mut c = Self {
+            cells: [0; 8],
+            len: cells.len(),
+            mines,
+        };
+        c.cells[..cells.len()].copy_from_slice(cells);
+        c
     }
 }
 
@@ -118,8 +152,13 @@ impl View {
     /// same view with the mines they find marked [`Know::Mine`] and the cells they find safe
     /// marked [`Know::Safe`].
     pub fn deduce(self) -> View {
+        self.deduce_at(Level::Basic, 0)
+    }
+
+    /// The same with the rules of `level`, on a board with `mines` mines in all.
+    pub fn deduce_at(self, level: Level, mines: usize) -> View {
         let n = self.know.len();
-        let mut run = Run::new(self, None);
+        let mut run = Run::new(self, None, level, mines);
         for i in 0..n {
             run.touch(i);
         }
@@ -217,11 +256,44 @@ impl View {
         None
     }
 
+    /// What takes the hard solver, once the two rules have nothing more to give: each group of
+    /// numbers that says something, or failing that, what the mines left say. Everything here
+    /// is certain, and nothing certain is missing: when this is empty, only luck gets further.
+    fn grouped(&self, mines: usize) -> Vec<Step> {
+        let numbers: Vec<Constraint> = (0..self.know.len())
+            .filter_map(|i| self.constraint(i))
+            .collect();
+        let step = |rule, c: groups::Certain| Step {
+            rule,
+            safe: c.safe,
+            mines: c.mines,
+        };
+        let steps: Vec<Step> = groups::by_group(&numbers)
+            .into_iter()
+            .map(|c| step(Rule::Group, c))
+            .collect();
+        if !steps.is_empty() {
+            return steps;
+        }
+        let found = self.cells(Know::Mine).count();
+        let touched = |i: usize| {
+            self.around(i)
+                .any(|j| matches!(self.know[j], Know::Open(_)))
+        };
+        let deep: Vec<usize> = self.cells(Know::Unknown).filter(|&i| !touched(i)).collect();
+        let c = groups::by_total(&numbers, &deep, mines.saturating_sub(found));
+        if c.is_empty() {
+            Vec::new()
+        } else {
+            vec![step(Rule::Total, c)]
+        }
+    }
+
     /// The next deduction, looking over the whole board: the first number that says something
     /// on its own, or failing that the first pair that does. `None` when the two rules have
     /// nothing more to give.
     ///
-    /// This is the plain way to run the rules. [`solve`] reaches the same end faster by only
+    /// This is the plain way to run the rules. [`solve_at`] reaches the same end faster by only
     /// looking again where something changed.
     #[cfg(test)]
     pub fn step(&self) -> Option<Step> {
@@ -242,6 +314,16 @@ pub struct Solution {
     /// Deductions made with each rule.
     pub singles: u32,
     pub pairs: u32,
+    pub groups: u32,
+    pub totals: u32,
+}
+
+impl Solution {
+    /// Whether the two basic rules got stuck somewhere on the way.
+    #[cfg(test)]
+    pub fn was_hard(&self) -> bool {
+        self.groups + self.totals > 0
+    }
 }
 
 /// Follows what changed, so each number is looked at again only when something round it has.
@@ -250,6 +332,9 @@ struct Run<'a> {
     /// it, a cell found safe is only marked so.
     field: Option<&'a Field>,
     view: View,
+    level: Level,
+    /// The mines on the whole board, which only the hard solver counts.
+    mines: usize,
     /// Numbers to look at again, alone and in pairs.
     alone: VecDeque<usize>,
     paired: VecDeque<usize>,
@@ -257,20 +342,26 @@ struct Run<'a> {
     queued_paired: Vec<bool>,
     singles: u32,
     pairs: u32,
+    groups: u32,
+    totals: u32,
 }
 
 impl<'a> Run<'a> {
-    fn new(view: View, field: Option<&'a Field>) -> Self {
+    fn new(view: View, field: Option<&'a Field>, level: Level, mines: usize) -> Self {
         let n = view.know.len();
         Self {
             field,
             view,
+            level,
+            mines,
             alone: VecDeque::new(),
             paired: VecDeque::new(),
             queued_alone: vec![false; n],
             queued_paired: vec![false; n],
             singles: 0,
             pairs: 0,
+            groups: 0,
+            totals: 0,
         }
     }
 
@@ -311,6 +402,8 @@ impl<'a> Run<'a> {
         match step.rule {
             Rule::Single => self.singles += 1,
             Rule::Pair => self.pairs += 1,
+            Rule::Group => self.groups += 1,
+            Rule::Total => self.totals += 1,
         }
         for i in step.safe {
             self.learn(i, false);
@@ -318,6 +411,14 @@ impl<'a> Run<'a> {
         for i in step.mines {
             self.learn(i, true);
         }
+    }
+
+    /// Whether every safe cell is open, on a board being played: what's still covered is all
+    /// mines, and there's nothing left to work out.
+    fn cleared(&self) -> bool {
+        self.field.is_some_and(|f| {
+            (0..f.len()).all(|i| f.is_mine(i) || self.view.know[i] != Know::Unknown)
+        })
     }
 
     fn run(&mut self) {
@@ -335,30 +436,48 @@ impl<'a> Run<'a> {
                     self.touch(i);
                 }
             } else {
-                return;
+                // Only where the two rules are stuck is there any need to think harder.
+                let steps = match self.level {
+                    Level::Hard if !self.cleared() => self.view.grouped(self.mines),
+                    _ => Vec::new(),
+                };
+                if steps.is_empty() {
+                    return;
+                }
+                for step in steps {
+                    self.apply(step);
+                }
             }
         }
     }
 }
 
-/// Plays `field` from a first sweep at `start`, which must not be a mine, as far as the two
-/// rules go.
+/// Plays `field` as [`solve_at`] does with the two basic rules.
+#[cfg(test)]
 pub fn solve(field: &Field, start: usize) -> Solution {
-    let n = field.len();
-    let mut run = Run::new(View::new(field.width(), field.height()), Some(field));
+    solve_at(Level::Basic, field, start)
+}
+
+/// Plays `field` from a first sweep at `start`, which must not be a mine, as far as the rules
+/// of `level` go.
+pub fn solve_at(level: Level, field: &Field, start: usize) -> Solution {
+    let view = View::new(field.width(), field.height());
+    let mut run = Run::new(view, Some(field), level, field.mine_count());
     run.learn(start, false);
     run.run();
-    let solved = (0..n).all(|i| field.is_mine(i) || run.view.know[i] != Know::Unknown);
+    let solved = run.cleared();
     Solution {
         view: run.view,
         solved,
         singles: run.singles,
         pairs: run.pairs,
+        groups: run.groups,
+        totals: run.totals,
     }
 }
 
 /// The same, by the plain whole-board [`View::step`]: slower, and simple enough to check by
-/// eye. The tests hold [`solve`] to it.
+/// eye. The tests hold [`solve_at`] to it.
 #[cfg(test)]
 pub fn solve_plainly(field: &Field, start: usize) -> Solution {
     let mut view = View::new(field.width(), field.height());
@@ -367,7 +486,7 @@ pub fn solve_plainly(field: &Field, start: usize) -> Solution {
     while let Some(step) = view.step() {
         match step.rule {
             Rule::Single => singles += 1,
-            Rule::Pair => pairs += 1,
+            _ => pairs += 1,
         }
         for i in step.safe {
             assert!(!field.is_mine(i), "the solver opened the mine at {i}");
@@ -384,6 +503,8 @@ pub fn solve_plainly(field: &Field, start: usize) -> Solution {
         solved,
         singles,
         pairs,
+        groups: 0,
+        totals: 0,
     }
 }
 
@@ -609,6 +730,156 @@ mod tests {
             steps > 2000 && pair_steps > 50,
             "{steps} steps, {pair_steps} by pairs"
         );
+    }
+
+    /// Every way of mining all the covered cells of `v`, `left` mines in all, that agrees with
+    /// its open numbers: which cells are safe in every one, and which are mines in every one.
+    fn truth(v: &View, left: Option<usize>) -> (Vec<usize>, Vec<usize>) {
+        let cells: Vec<usize> = v.cells(Know::Unknown).collect();
+        assert!(cells.len() <= 22, "too many cells to try every way");
+        let at = |i: usize| cells.iter().position(|&k| k == i).unwrap();
+        let numbers: Vec<(u32, u32)> = (0..v.know.len())
+            .filter_map(|i| v.constraint(i))
+            .map(|c| {
+                let mask = c.cells().iter().fold(0, |m, &i| m | 1 << at(i));
+                (mask, c.mines as u32)
+            })
+            .collect();
+        let (mut any, mut every, mut ways) = (0u32, u32::MAX, 0);
+        for mask in 0..1u32 << cells.len() {
+            if left.is_none_or(|l| mask.count_ones() as usize == l)
+                && numbers.iter().all(|&(m, n)| (mask & m).count_ones() == n)
+            {
+                any |= mask;
+                every &= mask;
+                ways += 1;
+            }
+        }
+        assert!(ways > 0, "no arrangement fits {v:?}");
+        let pick = |f: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            (0..cells.len())
+                .filter(|&b| f(b))
+                .map(|b| cells[b])
+                .collect()
+        };
+        (pick(&|b| any >> b & 1 == 0), pick(&|b| every >> b & 1 == 1))
+    }
+
+    #[test]
+    fn the_hard_solver_finds_all_that_is_certain_and_nothing_that_isnt() {
+        // On small boards, wherever the two rules are stuck, try every arrangement of mines.
+        // What the hard solver concludes must be exactly what they all agree on: first by the
+        // numbers alone, and then, only if that's nothing, with the mines left as well.
+        let mut rng = Rng::new(0x4A2D);
+        let (mut groups, mut totals, mut luck) = (0, 0, 0);
+        for _ in 0..6000 {
+            let (field, start) = small_field(&mut rng);
+            let mines = field.mine_count();
+            let mut v = View::new(field.width(), field.height());
+            v.set(start, Know::Open(field.count(start)));
+            loop {
+                while let Some(step) = v.step() {
+                    for i in step.safe {
+                        v.set(i, Know::Open(field.count(i)));
+                    }
+                    for i in step.mines {
+                        v.set(i, Know::Mine);
+                    }
+                }
+                if v.cells(Know::Unknown).next().is_none() {
+                    break;
+                }
+                let steps = v.grouped(mines);
+                let rule = steps.first().map(|s| s.rule);
+                assert!(steps.iter().all(|s| Some(s.rule) == rule));
+                let found = (
+                    sorted(steps.iter().flat_map(|s| s.safe.clone()).collect()),
+                    sorted(steps.iter().flat_map(|s| s.mines.clone()).collect()),
+                );
+                let by_numbers = truth(&v, None);
+                let left = mines - v.cells(Know::Mine).count();
+                match rule {
+                    Some(Rule::Group) => {
+                        assert_eq!(found, by_numbers, "{v:?}");
+                        groups += 1;
+                    }
+                    Some(Rule::Total) => {
+                        assert_eq!(by_numbers, (vec![], vec![]), "{v:?}");
+                        assert_eq!(found, truth(&v, Some(left)), "{v:?}, {left} left");
+                        totals += 1;
+                    }
+                    _ => {
+                        assert_eq!(truth(&v, Some(left)), (vec![], vec![]), "{v:?}");
+                        luck += 1;
+                        break;
+                    }
+                }
+                for i in found.0 {
+                    v.set(i, Know::Open(field.count(i)));
+                }
+                for i in found.1 {
+                    v.set(i, Know::Mine);
+                }
+            }
+        }
+        // Every kind came up often enough to mean something.
+        assert!(
+            groups > 100 && totals > 300 && luck > 300,
+            "{groups} groups, {totals} totals, {luck} left to luck"
+        );
+    }
+
+    #[test]
+    fn the_hard_solver_clears_what_the_basic_one_does_and_more() {
+        let mut rng = Rng::new(0x4A2E);
+        let (mut basic, mut hard) = (0, 0);
+        for round in 0..300 {
+            let (w, h, mines) = [(9, 9, 14), (16, 16, 40), (30, 16, 99)][round % 3];
+            let start = rng.below(w * h);
+            let mut cells: Vec<usize> = (0..w * h)
+                .filter(|&i| i != start && !neighbours(w, h, start).any(|j| j == i))
+                .collect();
+            rng.shuffle_front(&mut cells, mines);
+            let field = Field::new(w, h, &cells[..mines]);
+            // (Both check every cell they open or mark against the board as they go.)
+            let (b, d) = (solve(&field, start), solve_at(Level::Hard, &field, start));
+            assert!(!b.was_hard());
+            assert!(d.solved || !b.solved, "round {round}");
+            // It thinks harder exactly when the basic rules don't finish.
+            assert_eq!(d.solved && !d.was_hard(), b.solved, "round {round}");
+            for i in 0..field.len() {
+                assert!(b.view.know(i) == Know::Unknown || b.view.know(i) == d.view.know(i));
+            }
+            basic += u32::from(b.solved);
+            hard += u32::from(d.solved);
+        }
+        assert!(hard > basic + 20, "{basic} and {hard} of 300 solved");
+    }
+
+    #[test]
+    fn a_corner_shut_in_by_mines_is_opened_by_counting_them() {
+        let f = Field::parse(&["....", "....", "**..", ".*.."]);
+        assert!(!solve(&f, 3).solved);
+        let s = solve_at(Level::Hard, &f, 3);
+        assert!(s.solved);
+        assert_eq!((s.groups, s.totals), (0, 1));
+        // With one more mine than the wall accounts for, the corner is it. But the board is
+        // cleared by then, so it's no harder for having it.
+        let f = Field::parse(&["....", "....", "**..", "**.."]);
+        let s = solve_at(Level::Hard, &f, 3);
+        assert!(s.solved && !s.was_hard());
+        let seen = View {
+            know: s.view.know.clone(),
+            ..View::new(4, 4)
+        };
+        assert_eq!(seen.deduce_at(Level::Hard, 4).know(12), Know::Mine);
+    }
+
+    #[test]
+    fn two_cells_that_look_the_same_still_stop_the_hard_solver() {
+        let f = Field::parse(&["..", "..", "*."]);
+        let s = solve_at(Level::Hard, &f, 0);
+        assert!(!s.solved && s.view.know(4) == Know::Unknown);
     }
 
     #[test]

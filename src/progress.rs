@@ -108,7 +108,7 @@ pub struct News {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Progress {
     /// By [`Difficulty::index`].
-    pub tallies: [Tally; 5],
+    pub tallies: [Tally; Difficulty::COUNT],
     /// Wins in a row over every kind but Custom, now and at most.
     pub streak: u32,
     pub best_streak: u32,
@@ -142,14 +142,17 @@ impl Progress {
             0 => (0, 0),
             1 => (self.wins(), 1),
             2 => (self.wins(), 5),
-            // The daily lake is an Intermediate one.
+            // The daily lake is an Intermediate one, and a harder lake will do as well.
             3 => (
-                self.tally(Intermediate).wins + self.tally(Expert).wins + self.tally(Daily).wins,
+                [Intermediate, Expert, Daily, HardIntermediate, HardExpert]
+                    .iter()
+                    .map(|&d| self.tally(d).wins)
+                    .sum(),
                 1,
             ),
             4 => (self.daily_days, 3),
             5 => (self.best_streak, 3),
-            6 => (self.tally(Expert).wins, 1),
+            6 => (self.tally(Expert).wins + self.tally(HardExpert).wins, 1),
             _ => (self.wins(), 40),
         };
         (have.min(need), need)
@@ -630,7 +633,7 @@ pub struct Keeper {
     pub progress: Progress,
     pub gallery: Gallery,
     /// The fastest game of each kind, by [`Difficulty::index`].
-    replays: [Option<Replay>; 5],
+    replays: [Option<Replay>; Difficulty::COUNT],
     /// The data folder. `None` keeps nothing (tests, or a platform with nowhere to write).
     dir: Option<PathBuf>,
 }
@@ -751,7 +754,7 @@ mod tests {
         g.sweep(first);
         g.update(12.5);
         while !g.is_over() {
-            let view = View::of(&g).deduce();
+            let view = View::of(&g).deduce_at(difficulty.level(), spec.mines);
             let safe: Vec<usize> = view.cells(Know::Safe).collect();
             assert!(!safe.is_empty());
             // Mark one mine on the way, so replays hold more than sweeps.
@@ -832,6 +835,57 @@ mod tests {
         assert_eq!(p.record(&outcome(Beginner, true, 9.0)).unlocked, [7]);
         assert_eq!(open(&p), [0, 1, 2, 3, 5, 6, 7]);
         assert_eq!(p.toward(7), (40, 40));
+    }
+
+    #[test]
+    fn hard_boards_keep_records_of_their_own() {
+        let mut p = Progress::default();
+        assert!(p.record(&outcome(Intermediate, true, 60.0)).best);
+        // The same size, and a slower time, but the first of its kind.
+        let news = p.record(&outcome(HardIntermediate, true, 90.0));
+        assert!(news.best && news.previous.is_none());
+        assert_eq!(p.best(Intermediate, 100), Some(60.0));
+        assert_eq!(p.best(HardIntermediate, 100), Some(90.0));
+        // They count towards the themes as the boards they're a harder kind of.
+        assert_eq!(p.wins(), 2);
+        assert_eq!(p.record(&outcome(HardExpert, true, 300.0)).unlocked, [5, 6]);
+        let mut fresh = Progress::default();
+        let news = fresh.record(&outcome(HardIntermediate, true, 90.0));
+        assert_eq!(news.unlocked, [1, 3]);
+
+        let mut k = Keeper::default();
+        for d in [Intermediate, HardIntermediate, HardExpert] {
+            assert!(k.finish(&won(d, 2), 0, 0).unwrap().best);
+        }
+        for d in [Intermediate, HardIntermediate, HardExpert] {
+            assert_eq!(k.replay(d, 0).map(|r| r.difficulty), Some(d));
+            assert!(k.gallery.0.iter().any(|p| p.difficulty == d));
+        }
+        assert_eq!(Gallery::parse(&k.gallery.format()), k.gallery);
+        assert_eq!(Progress::parse(&k.progress.format()), k.progress);
+    }
+
+    #[test]
+    fn saves_from_0_1_0_still_load() {
+        // As that version wrote them, before there were hard boards.
+        let p = Progress::parse(
+            "beginner.games=3\nbeginner.wins=2\nbeginner.streak=1\nbeginner.best_streak=2\n\
+             beginner.best_time=31.25\nbeginner.win_time=80.5\nbeginner.win_bv=61\n\
+             beginner.best_rate=0.9\nintermediate.games=0\nintermediate.wins=0\n\
+             intermediate.streak=0\nintermediate.best_streak=0\nintermediate.win_time=0\n\
+             intermediate.win_bv=0\nintermediate.best_rate=0\nstreak=1\nbest_streak=2\n\
+             daily_days=1\ndaily_day=20804\ndaily_time=95.5\ntheme=1\n",
+        );
+        let b = p.tally(Beginner);
+        assert_eq!((b.games, b.wins, b.best_time), (3, 2, Some(31.25)));
+        assert_eq!((p.theme, p.best_today(20_804)), (1, Some(95.5)));
+        assert_eq!(p.tally(HardExpert), &Tally::default());
+        let g = Gallery::parse("beginner 9 9 31.25 30 1797580800 0 100002000004000000008\n");
+        assert_eq!(g.0.len(), 1);
+        let replay = "difficulty=beginner\nseed=5\nsize=6x6\ntime=7.5\nmines=800000000\n\
+                      moves=f0 s35\n";
+        let r = Replay::parse(replay).and_then(Replay::checked).unwrap();
+        assert_eq!((r.moves.len(), r.time), (2, 7.5));
     }
 
     #[test]
@@ -946,6 +1000,8 @@ mod tests {
             (Expert, 3),
             (Daily, 4),
             (Custom, 5),
+            (HardIntermediate, 6),
+            (HardExpert, 7),
         ] {
             let g = won(d, seed);
             let r = Replay::of(&g).unwrap();

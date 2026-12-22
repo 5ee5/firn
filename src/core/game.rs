@@ -276,7 +276,8 @@ impl Game {
                         return;
                     }
                     if self.field.is_none() {
-                        self.field = Some(generate(self.spec, i, self.seed));
+                        self.field =
+                            Some(generate(self.difficulty.level(), self.spec, i, self.seed));
                     }
                     self.phase = Phase::Playing;
                 }
@@ -448,6 +449,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::solver::{Know, Level, View};
 
     /// Two mines on the left, an opening on the right:
     /// ```text
@@ -485,17 +487,22 @@ mod tests {
     /// Plays `g` from `start` to the end the way the solver does, through the game's own
     /// moves and seeing only what a player sees. Returns how many moves it took.
     fn play_by_logic(g: &mut Game, start: usize) -> usize {
-        use crate::core::solver::{Know, View};
+        play_at(g, start, g.difficulty.level())
+    }
+
+    fn play_at(g: &mut Game, start: usize, level: Level) -> usize {
         g.sweep(start);
         let mut moves = 1;
         while !g.is_over() {
-            let view = View::of(g).deduce();
+            let view = View::of(g).deduce_at(level, g.spec.mines);
             let safe: Vec<usize> = view.cells(Know::Safe).collect();
             let mines: Vec<usize> = view
                 .cells(Know::Mine)
                 .filter(|&i| g.cell(i) != Cell::Flagged)
                 .collect();
-            assert!(!safe.is_empty(), "stuck: seed {} from {start}", g.seed);
+            if safe.is_empty() {
+                break;
+            }
             for i in mines {
                 g.mark(i, false);
                 moves += 1;
@@ -521,6 +528,8 @@ mod tests {
             (Difficulty::Expert, 12),
             (Difficulty::Custom, 60),
             (Difficulty::Daily, 40),
+            (Difficulty::HardIntermediate, 40),
+            (Difficulty::HardExpert, 20),
         ] {
             for seed in 0..seeds {
                 for tall in [false, true] {
@@ -535,6 +544,28 @@ mod tests {
                     assert!(g.moves.iter().all(|&m| again.play(m)));
                     assert!(again.is_won());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_basic_rules_get_stuck_part_way_through_every_hard_board() {
+        // The same bot with only the two basic rules: it never steps on a mine, and never
+        // gets to the end.
+        for (difficulty, seeds) in [
+            (Difficulty::HardIntermediate, 40),
+            (Difficulty::HardExpert, 15),
+        ] {
+            for seed in 0..seeds {
+                let spec = difficulty.spec(Spec::new(9, 9, 10), false);
+                let mut g = Game::new(difficulty, spec, seed);
+                play_at(&mut g, spec.cells() / 2, Level::Basic);
+                assert_eq!(g.phase, Phase::Playing, "{difficulty:?} seed {seed}");
+                assert!(g.swept() < 1.0);
+                // The hard rules carry on from right there to the end.
+                let from = spec.cells() / 2;
+                play_at(&mut g, from, Level::Hard);
+                assert!(g.is_won(), "{difficulty:?} seed {seed}");
             }
         }
     }

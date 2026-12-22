@@ -11,6 +11,8 @@
 
 use macroquad::math::Rect;
 
+use crate::core::Difficulty;
+
 /// Taller than wide by this much switches to the tall layout.
 const TALL_RATIO: f32 = 1.15;
 
@@ -36,10 +38,52 @@ pub enum TitleItem {
     Intermediate,
     Expert,
     Custom,
+    HardIntermediate,
+    HardExpert,
     Daily,
     Gallery,
     Themes,
     Stats,
+}
+
+/// What the stats page shows, a tab for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatsTab {
+    Lakes,
+    Hard,
+    Daily,
+}
+
+impl StatsTab {
+    pub const ALL: [StatsTab; 3] = [StatsTab::Lakes, StatsTab::Hard, StatsTab::Daily];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            StatsTab::Lakes => "Lakes",
+            StatsTab::Hard => "Hard",
+            StatsTab::Daily => "Daily",
+        }
+    }
+
+    /// The kinds of board on it, a row each.
+    pub fn kinds(self) -> &'static [Difficulty] {
+        match self {
+            StatsTab::Lakes => &[
+                Difficulty::Beginner,
+                Difficulty::Intermediate,
+                Difficulty::Expert,
+                Difficulty::Custom,
+            ],
+            StatsTab::Hard => &[Difficulty::HardIntermediate, Difficulty::HardExpert],
+            StatsTab::Daily => &[Difficulty::Daily],
+        }
+    }
+
+    /// The tab `by` places along, stopping at the ends.
+    pub fn step(self, by: i32) -> Self {
+        let last = Self::ALL.len() as i32 - 1;
+        Self::ALL[(self as i32 + by).clamp(0, last) as usize]
+    }
 }
 
 /// The results card's buttons.
@@ -221,7 +265,7 @@ impl Layout {
 
     /// The title screen's card: the name on top and the buttons under it.
     pub fn title_card(&self) -> Rect {
-        self.card(4.0, self.title_art_h() + 1.2).0
+        self.card(5.0, self.title_art_h() + 1.2).0
     }
 
     /// How tall the title's name is, in units: it's drawn 18 cells wide and 7 high.
@@ -241,13 +285,14 @@ impl Layout {
 
     pub fn title_buttons(&self) -> Vec<(TitleItem, Rect)> {
         use TitleItem::*;
-        let (card, bh) = self.card(4.0, self.title_art_h() + 1.2);
+        let (card, bh) = self.card(5.0, self.title_art_h() + 1.2);
         self.rows_from_foot(
             card,
             bh,
             &[
                 &[Beginner, Intermediate],
                 &[Expert, Custom],
+                &[HardIntermediate, HardExpert],
                 &[Daily],
                 &[Gallery, Themes, Stats],
             ],
@@ -389,10 +434,22 @@ impl Layout {
         self.grid(self.page_body(), cols, rows)
     }
 
-    /// The stats page: a row for each kind of board, and at the end of each a button to
-    /// watch its best game.
+    /// The stats page's tabs, in the order of [`StatsTab::ALL`].
+    pub fn stats_tabs(&self) -> Vec<Rect> {
+        let body = self.page_body();
+        // A little lower than other pages begin, clear of the line under the heading.
+        let top = body.y + self.unit * 0.4;
+        let row = Rect::new(body.x, top, body.w, self.button_h().min(body.h * 0.18));
+        self.grid(row, StatsTab::ALL.len(), 1)
+    }
+
+    /// The stats page under its tabs: up to four rows, each a kind of board, and at the end of
+    /// each a button to watch its best game.
     pub fn stats_rows(&self) -> Vec<(Rect, Rect)> {
-        self.grid(self.page_body(), 1, 5)
+        let body = self.page_body();
+        let top = self.stats_tabs()[0].bottom() + self.unit * 0.7;
+        let under = Rect::new(body.x, top, body.w, body.bottom() - top);
+        self.grid(under, 1, 4)
             .into_iter()
             .map(|row| {
                 let w = (self.unit * 6.5).max(self.tap);
@@ -554,7 +611,11 @@ mod tests {
             let tiles = l.theme_tiles();
             let frames = l.gallery_frames();
             let rows = l.stats_rows();
-            assert_eq!((tiles.len(), frames.len(), rows.len()), (8, 6, 5));
+            assert_eq!((tiles.len(), frames.len(), rows.len()), (8, 6, 4));
+            for tab in l.stats_tabs() {
+                assert!(inside(body, tab) && tab.bottom() <= rows[0].0.y, "{at}");
+                assert!(tab.w >= l.tap && tab.h >= l.tap * 0.99, "{at}: {tab:?}");
+            }
             for set in [&tiles, &frames] {
                 for (i, r) in set.iter().enumerate() {
                     assert!(inside(body, *r), "{at}");
@@ -583,6 +644,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_kind_of_board_is_on_one_stats_tab() {
+        let l = Layout::new(1000.0, 760.0, false, 1.0);
+        for d in Difficulty::ALL {
+            let on = StatsTab::ALL.iter().filter(|t| t.kinds().contains(&d));
+            assert_eq!(on.count(), 1, "{d:?}");
+        }
+        for t in StatsTab::ALL {
+            assert!(t.kinds().len() <= l.stats_rows().len());
+        }
+        assert_eq!(StatsTab::Lakes.step(-1), StatsTab::Lakes);
+        assert_eq!(StatsTab::Lakes.step(1), StatsTab::Hard);
+        assert_eq!(StatsTab::Hard.step(9), StatsTab::Daily);
     }
 
     #[test]

@@ -282,6 +282,8 @@ impl Renderer {
                 TitleItem::Intermediate => Some(Difficulty::Intermediate),
                 TitleItem::Expert => Some(Difficulty::Expert),
                 TitleItem::Custom => Some(Difficulty::Custom),
+                TitleItem::HardIntermediate => Some(Difficulty::HardIntermediate),
+                TitleItem::HardExpert => Some(Difficulty::HardExpert),
                 TitleItem::Daily => Some(Difficulty::Daily),
                 _ => None,
             };
@@ -327,7 +329,7 @@ impl Renderer {
             if !view.touch {
                 y += ty.body;
                 for line in [
-                    "1 to 4  Choose a lake",
+                    "1 to 6  Choose a lake",
                     "D  Daily",
                     "G T S  Gallery, themes, stats",
                     "Enter  Play the lit one",

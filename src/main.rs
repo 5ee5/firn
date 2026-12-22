@@ -23,7 +23,7 @@ use crate::camera::{Camera, Zoom};
 use crate::core::game::Move;
 use crate::core::{daily, Action, Cell, Difficulty, Game, Phase};
 use crate::input::{Controls, Kind};
-use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
+use crate::layout::{Button, CustomItem, Layout, ResultItem, StatsTab, TitleItem};
 use crate::progress::{Keeper, News, Replay};
 use crate::render::{Screen, View};
 use crate::save::Save;
@@ -113,6 +113,7 @@ struct App {
     /// The Sweep / Mark switch is on Mark.
     marking: bool,
     title_time: f32,
+    stats_tab: StatsTab,
     /// The seed for the next board, if one is waiting: the first board's, from `FIRN_SEED`.
     seed: Option<u64>,
     /// The day the daily board on screen is for.
@@ -147,6 +148,7 @@ impl App {
             looking: false,
             marking: false,
             title_time: 0.0,
+            stats_tab: StatsTab::Lakes,
             seed: dev::Shot::seed(),
             day: daily::day_of(now()),
             held: None,
@@ -404,7 +406,14 @@ async fn main() {
             match dev::Shot::menu().as_deref() {
                 Some("custom") => app.screen = Screen::Custom,
                 Some("themes") => app.screen = Screen::Themes,
-                Some("stats") => app.screen = Screen::Stats,
+                Some(m) if m.starts_with("stats") => {
+                    app.screen = Screen::Stats;
+                    app.stats_tab = match m {
+                        "stats-hard" => StatsTab::Hard,
+                        "stats-daily" => StatsTab::Daily,
+                        _ => StatsTab::Lakes,
+                    };
+                }
                 Some("gallery") => app.screen = Screen::Gallery,
                 _ => {}
             }
@@ -446,11 +455,13 @@ async fn main() {
                     (TitleItem::Intermediate, Difficulty::Intermediate),
                     (TitleItem::Expert, Difficulty::Expert),
                     (TitleItem::Custom, Difficulty::Custom),
+                    (TitleItem::HardIntermediate, Difficulty::HardIntermediate),
+                    (TitleItem::HardExpert, Difficulty::HardExpert),
                     (TitleItem::Daily, Difficulty::Daily),
                 ]
                 .into_iter()
                 .enumerate()
-                .find(|&(n, (item, _))| tapped(item) || (n < 4 && keys.digit == Some(n)))
+                .find(|&(n, (item, _))| tapped(item) || (n < 6 && keys.digit == Some(n)))
                 .map(|(_, (_, d))| d)
                 .or(keys.daily.then_some(Difficulty::Daily))
                 .or(keys.confirm.then_some(app.save.difficulty));
@@ -508,18 +519,21 @@ async fn main() {
                         app.choose_theme(i);
                     }
                 } else if app.screen == Screen::Stats {
-                    let order = [
-                        Difficulty::Beginner,
-                        Difficulty::Intermediate,
-                        Difficulty::Expert,
-                        Difficulty::Daily,
-                        Difficulty::Custom,
-                    ];
-                    let wanted = order
-                        .into_iter()
+                    let tapped = l.stats_tabs().iter().position(|&r| controls.tapped_in(r));
+                    let tab = tapped
+                        .map(|i| StatsTab::ALL[i])
+                        .unwrap_or(app.stats_tab.step(keys.step.0));
+                    let wanted = app
+                        .stats_tab
+                        .kinds()
+                        .iter()
                         .zip(l.stats_rows())
                         .find(|(_, (_, watch))| controls.tapped_in(*watch))
-                        .map(|(d, _)| d);
+                        .map(|(&d, _)| d);
+                    if tab != app.stats_tab {
+                        app.stats_tab = tab;
+                        app.audio.play(Sfx::Tick, 0.5);
+                    }
                     if let Some(d) = wanted {
                         app.audio.play(Sfx::Button, 0.6);
                         app.watch(d);
@@ -622,6 +636,7 @@ async fn main() {
         let view = View {
             screen: app.screen,
             title_time: app.title_time,
+            stats_tab: app.stats_tab,
             muted: app.save.muted,
             music: app.save.music,
             reduced: app.save.reduced_motion,

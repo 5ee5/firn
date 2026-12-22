@@ -7,12 +7,18 @@
 use super::difficulty::Spec;
 use super::field::{neighbours, transpose, within, Field};
 use super::rng::Rng;
-use super::solver::{solve, Know, Solution};
+use super::solver::{solve_at, Know, Level, Solution};
 
 /// How many times a drawn board is repaired before it's thrown away for a fresh draw.
 pub const REPAIRS: u32 = 120;
 /// How many boards are drawn before falling back on a packed one.
 pub const DRAWS: u32 = 40;
+/// The same for a hard board, before falling back on the boards of [`SURE_SEED`]. More, since
+/// a drawn board is also thrown away for being too easy.
+pub const HARD_DRAWS: u32 = 2000;
+/// Hard boards' last resort: a seed that gives a hard board from every first cell of both hard
+/// boards, which a test has tried one by one.
+const SURE_SEED: u64 = 0;
 
 /// How a board came about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +27,9 @@ pub enum Method {
     Drawn,
     /// Drawn at random, then repaired where the solver got stuck.
     Repaired,
-    /// Every draw failed: the mines are packed against the far edge.
-    Packed,
+    /// Every draw failed: the mines are packed against the far edge, or for a hard board, laid
+    /// from the seed that's sure to work.
+    LastResort,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,25 +158,38 @@ fn packed(spec: Spec, start: usize) -> Field {
     Field::new(w, h, &cells)
 }
 
-fn generate_wide(spec: Spec, start: usize, rng: &mut Rng) -> Generated {
+/// Draws and repairs boards until one can be cleared by the rules of `level`, up to `draws` of
+/// them. A hard board must also need a whole group of numbers taken together somewhere: one
+/// the two basic rules can clear is dropped, and so is one where all they lack is a count of
+/// the mines left at the very end.
+fn draw_until(
+    level: Level,
+    spec: Spec,
+    start: usize,
+    draws: u32,
+    rng: &mut Rng,
+) -> Option<Generated> {
     let zone = clear_zone(spec, start);
     let mut repairs = 0;
-    for draw in 1..=DRAWS {
+    for draw in 1..=draws {
         let mut field = scatter(spec, &zone, rng);
         for round in 0..=REPAIRS {
-            let solution = solve(&field, start);
+            let solution = solve_at(level, &field, start);
             if solution.solved {
+                if level == Level::Hard && solution.groups == 0 {
+                    break;
+                }
                 let method = if round == 0 {
                     Method::Drawn
                 } else {
                     Method::Repaired
                 };
-                return Generated {
+                return Some(Generated {
                     field,
                     method,
                     draws: draw,
                     repairs,
-                };
+                });
             }
             if round == REPAIRS || !repair(&mut field, &solution, &zone, rng) {
                 break;
@@ -177,38 +197,62 @@ fn generate_wide(spec: Spec, start: usize, rng: &mut Rng) -> Generated {
             repairs += 1;
         }
     }
-    Generated {
-        field: packed(spec, start),
-        method: Method::Packed,
-        draws: DRAWS,
-        repairs,
+    None
+}
+
+fn generate_wide(level: Level, spec: Spec, start: usize, rng: &mut Rng) -> Generated {
+    let last_resort = |field| Generated {
+        field,
+        method: Method::LastResort,
+        draws: 0,
+        repairs: 0,
+    };
+    match level {
+        Level::Basic => draw_until(level, spec, start, DRAWS, rng)
+            .unwrap_or_else(|| last_resort(packed(spec, start))),
+        // (The packed board is solvable but not hard, so it's only there to end the matter on
+        // a size of hard board nobody has tried the sure seed on.)
+        Level::Hard => draw_until(level, spec, start, HARD_DRAWS, rng).unwrap_or_else(|| {
+            let sure = draw_until(level, spec, start, HARD_DRAWS, &mut Rng::new(SURE_SEED));
+            last_resort(sure.map_or_else(|| packed(spec, start), |g| g.field))
+        }),
     }
 }
 
-/// The board for `seed` when the first cell swept is `start`, and how it came about.
+/// The board for `seed` when the first cell swept is `start`, and how it came about. The rules
+/// of `level` clear it, and for a hard board the basic ones don't.
 ///
 /// A board taller than it is wide is made on its side and turned, so Expert held upright
 /// is the same board as Expert in a wide window.
-pub fn generate_with(spec: Spec, start: usize, seed: u64) -> Generated {
+pub fn generate_with(level: Level, spec: Spec, start: usize, seed: u64) -> Generated {
     let mut rng = Rng::new(seed);
     if spec.height <= spec.width {
-        return generate_wide(spec, start, &mut rng);
+        return generate_wide(level, spec, start, &mut rng);
     }
     let turned_start = transpose(spec.width, start, spec.height);
-    let mut g = generate_wide(spec.turned(), turned_start, &mut rng);
+    let mut g = generate_wide(level, spec.turned(), turned_start, &mut rng);
     g.field = g.field.transposed();
     g
 }
 
 /// The board for `seed` when the first cell swept is `start`.
-pub fn generate(spec: Spec, start: usize, seed: u64) -> Field {
-    generate_with(spec, start, seed).field
+pub fn generate(level: Level, spec: Spec, start: usize, seed: u64) -> Field {
+    generate_with(level, spec, start, seed).field
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::solver::solve_plainly;
+    use crate::core::solver::{solve, solve_plainly};
+
+    /// A board for the two basic rules, as every kind but the hard ones is.
+    fn generate_with(spec: Spec, start: usize, seed: u64) -> Generated {
+        super::generate_with(Level::Basic, spec, start, seed)
+    }
+
+    fn generate(spec: Spec, start: usize, seed: u64) -> Field {
+        generate_with(spec, start, seed).field
+    }
 
     const BEGINNER: Spec = Spec::new(9, 9, 10);
     const INTERMEDIATE: Spec = Spec::new(16, 16, 40);
@@ -326,6 +370,14 @@ mod tests {
         let f = generate(BEGINNER, 40, 2026);
         let mines: Vec<usize> = (0..81).filter(|&i| f.is_mine(i)).collect();
         assert_eq!(mines, [11, 13, 25, 35, 51, 53, 59, 74, 75, 78]);
+        let f = super::generate(Level::Hard, INTERMEDIATE, 100, 2026);
+        let mines: Vec<usize> = (0..256).filter(|&i| f.is_mine(i)).collect();
+        #[rustfmt::skip]
+        assert_eq!(mines, [
+            32, 34, 37, 49, 51, 53, 59, 63, 70, 82, 87, 89, 93, 104, 110, 120, 125, 130, 131, 136,
+            140, 144, 148, 160, 167, 175, 178, 179, 186, 195, 197, 198, 208, 210, 212, 216, 222,
+            226, 234, 235,
+        ]);
     }
 
     #[test]
@@ -373,7 +425,7 @@ mod tests {
                 for start in (0..spec.cells()).step_by(step) {
                     let g = Generated {
                         field: packed(spec, start),
-                        method: Method::Packed,
+                        method: Method::LastResort,
                         draws: 0,
                         repairs: 0,
                     };
@@ -393,9 +445,75 @@ mod tests {
             for seed in 0..seeds {
                 let start = (seed as usize * 37) % spec.cells();
                 let g = generate_with(spec, start, seed);
-                assert_ne!(g.method, Method::Packed, "{spec:?} seed {seed}");
+                assert_ne!(g.method, Method::LastResort, "{spec:?} seed {seed}");
             }
         }
+    }
+
+    /// What a hard board has to be: whole and open at the start like any other, cleared by the
+    /// hard solver, and not by the basic one.
+    fn check_hard(spec: Spec, start: usize, f: &Field) {
+        assert_eq!((f.width(), f.height()), (spec.width, spec.height));
+        assert_eq!(f.mine_count(), spec.mines);
+        assert!(!f.is_mine(start) && f.count(start) == 0);
+        assert!(!solve(f, start).solved, "{spec:?} from {start} is too easy");
+        let s = solve_at(Level::Hard, f, start);
+        assert!(s.solved, "{spec:?} from {start} needs a guess");
+        assert!(s.groups > 0, "{spec:?} from {start} needs no group");
+    }
+
+    #[test]
+    fn every_hard_board_needs_the_hard_solver_and_no_guess() {
+        let mut rng = Rng::new(5);
+        for (spec, seeds) in [(INTERMEDIATE, 60), (EXPERT, 25), (EXPERT.turned(), 25)] {
+            for seed in 0..seeds {
+                for start in starts(spec, &mut rng) {
+                    let g = super::generate_with(Level::Hard, spec, start, seed);
+                    check_hard(spec, start, &g.field);
+                    assert_ne!(g.method, Method::LastResort, "{spec:?} seed {seed}");
+                }
+            }
+        }
+        // A share are checked by the plain basic solver too.
+        for seed in 0..10 {
+            let f = super::generate(Level::Hard, INTERMEDIATE, 100, seed);
+            assert!(!solve_plainly(&f, 100).solved);
+        }
+    }
+
+    #[test]
+    fn hard_boards_come_from_their_seed_and_are_the_same_on_their_side() {
+        for seed in 0..5 {
+            let start = 5 * 30 + 12;
+            let wide = super::generate(Level::Hard, EXPERT, start, seed);
+            assert_eq!(wide, super::generate(Level::Hard, EXPERT, start, seed));
+            assert_ne!(wide, generate(EXPERT, start, seed));
+            let turned = transpose(30, start, 16);
+            let upright = super::generate(Level::Hard, EXPERT.turned(), turned, seed);
+            assert_eq!(upright, wide.transposed());
+        }
+    }
+
+    #[test]
+    fn the_sure_seed_gives_a_hard_board_from_every_first_cell() {
+        // What makes hard generation certain to end with a hard board. The upright board is
+        // made on its side, so these are all there are.
+        // (It's 736 boards, so it's shared out between threads.)
+        const THREADS: usize = 8;
+        std::thread::scope(|scope| {
+            for t in 0..THREADS {
+                scope.spawn(move || {
+                    for spec in [INTERMEDIATE, EXPERT] {
+                        for start in (t..spec.cells()).step_by(THREADS) {
+                            let mut rng = Rng::new(SURE_SEED);
+                            let g = draw_until(Level::Hard, spec, start, HARD_DRAWS, &mut rng)
+                                .unwrap_or_else(|| panic!("{spec:?} from {start}"));
+                            check_hard(spec, start, &g.field);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// `cargo test --release generation_report -- --ignored --nocapture` prints how boards
@@ -403,44 +521,55 @@ mod tests {
     #[test]
     #[ignore]
     fn generation_report() {
+        use Level::{Basic, Hard};
         let boards = [
-            ("Beginner", BEGINNER, 3000),
-            ("Intermediate", INTERMEDIATE, 2000),
-            ("Expert", EXPERT, 1000),
-            ("Expert upright", EXPERT.turned(), 1000),
-            ("Custom 40x40 at 25%", Spec::custom(40, 40, 400), 200),
-            ("Custom 6x6 at 25%", Spec::custom(6, 6, 9), 2000),
-            ("Custom 24x30 at 25%", Spec::custom(24, 30, 180), 300),
+            ("Beginner", Basic, BEGINNER, 3000),
+            ("Intermediate", Basic, INTERMEDIATE, 2000),
+            ("Expert", Basic, EXPERT, 1000),
+            ("Expert upright", Basic, EXPERT.turned(), 1000),
+            ("Custom 40x40 at 25%", Basic, Spec::custom(40, 40, 400), 200),
+            ("Custom 6x6 at 25%", Basic, Spec::custom(6, 6, 9), 2000),
+            ("Custom 24x30 at 25%", Basic, Spec::custom(24, 30, 180), 300),
+            ("Hard Intermediate", Hard, INTERMEDIATE, 2000),
+            ("Hard Expert", Hard, EXPERT, 1000),
+            ("Hard Expert upright", Hard, EXPERT.turned(), 1000),
         ];
-        for (name, spec, n) in boards {
+        for (name, level, spec, n) in boards {
             let mut rng = Rng::new(11);
             let (mut drawn, mut repaired, mut packed) = (0, 0, 0);
             let (mut draws, mut repairs, mut worst_repairs) = (0u64, 0u64, 0);
             let (mut pairs, mut singles, mut bv) = (0u64, 0u64, 0u64);
+            let (mut groups, mut totals, mut worst_draws) = (0u64, 0u64, 0);
+            let (mut with_totals, mut most_groups) = (0, 0);
             let mut worst = std::time::Duration::ZERO;
             let all = std::time::Instant::now();
             for seed in 0..n {
                 let start = rng.below(spec.cells());
                 let t = std::time::Instant::now();
-                let g = generate_with(spec, start, seed);
+                let g = super::generate_with(level, spec, start, seed);
                 worst = worst.max(t.elapsed());
                 match g.method {
                     Method::Drawn => drawn += 1,
                     Method::Repaired => repaired += 1,
-                    Method::Packed => packed += 1,
+                    Method::LastResort => packed += 1,
                 }
                 draws += u64::from(g.draws);
                 repairs += u64::from(g.repairs);
                 worst_repairs = worst_repairs.max(g.repairs);
-                let s = solve(&g.field, start);
+                worst_draws = worst_draws.max(g.draws);
+                let s = solve_at(level, &g.field, start);
+                groups += u64::from(s.groups);
+                totals += u64::from(s.totals);
+                with_totals += u32::from(s.totals > 0);
+                most_groups = most_groups.max(s.groups);
                 pairs += u64::from(s.pairs);
                 singles += u64::from(s.singles);
                 bv += u64::from(crate::core::score::three_bv(&g.field));
             }
             let nf = n as f64;
             println!(
-                "{name}: drawn {:.1}% repaired {:.1}% packed {packed} | draws {:.2} repairs {:.1} \
-                 (worst {worst_repairs}) | mean {:.2?} worst {worst:.2?} | pair steps {:.1}% | 3BV {:.0}",
+                "{name}: drawn {:.1}% repaired {:.1}% last resort {packed} | draws {:.2} \
+                 (worst {worst_draws}) repairs {:.1} (worst {worst_repairs}) | mean {:.2?} worst {worst:.2?} | pair steps {:.1}% | 3BV {:.0}",
                 100.0 * drawn as f64 / nf,
                 100.0 * repaired as f64 / nf,
                 draws as f64 / nf,
@@ -449,6 +578,15 @@ mod tests {
                 100.0 * pairs as f64 / (pairs + singles) as f64,
                 bv as f64 / nf,
             );
+            if level == Hard {
+                println!(
+                    "    a board: {:.2} group steps (most {most_groups}), {:.2} by the mines \
+                     left | {:.1}% need the mines left too",
+                    groups as f64 / nf,
+                    totals as f64 / nf,
+                    100.0 * f64::from(with_totals) / nf,
+                );
+            }
         }
     }
 }

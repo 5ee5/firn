@@ -27,6 +27,10 @@ Ready-made builds for Android and Linux are on the
 - **Four boards:** Beginner (9 × 9, 10 mines), Intermediate (16 × 16, 40), Expert (30 × 16, 99;
   turned to 16 × 30 on a tall screen) and Custom (6 to 40 cells a side, up to a quarter of
   them mined).
+- **Hard mode:** Hard Intermediate and Hard Expert are the same sizes, but can't be cleared by
+  looking at one or two numbers at a time. Somewhere on each you have to take three or more
+  numbers together, and sometimes count the mines left. They still never need a guess, and
+  have stats, best times, replays and gallery places of their own.
 - **No guessing, ever.** The first cell you sweep is safe and opens an area, and every board
   can then be finished by logic alone: before a board is shown, a solver has played it through
   from that first cell without once needing luck. Boards that would need a guess are repaired,
@@ -74,14 +78,14 @@ Ready-made builds for Android and Linux are on the
     the kantele alone while paused. The music is made in the background after the game is
     on screen, so it comes in a moment after the title does.
 - **Screens:**
-  - a title screen that writes the name in swept ice, with the four boards, the daily lake,
+  - a title screen that writes the name in swept ice, with the boards, the daily lake,
     Gallery, Themes and Stats;
   - **Gallery:** your six best cleared lakes, the hardest and fastest first, each kept as its
     mines and hung as a small picture in the theme it was cleared in, with its time, 3BV and
     date;
   - **Themes:** every theme as a swatch, the locked ones frosted over with what opens them
     and how far along you are; choose any unlocked one;
-  - **Stats:** for each kind of board the games played and won, the current and longest run
+  - **Stats:** under three tabs (Lakes, Hard and Daily), for each kind of board the games played and won, the current and longest run
     of wins, the best and average time, and 3BV a second (see below), with **Watch** to play
     back your best game of that kind move by move;
   - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate and Question
@@ -212,9 +216,10 @@ the click back.
 | + and −, 0 | Zoom in and out; the whole lake again |
 | Esc or P | Pause, carry on; from the results or a page, back to the title; stop a replay |
 | R | New lake |
-| 1 to 4, D | On the title: Beginner, Intermediate, Expert, Custom, the daily lake |
+| 1 to 6, D | On the title: Beginner, Intermediate, Expert, Custom, Hard Intermediate, Hard Expert, the daily lake |
 | G, T, S | On the title: Gallery, Themes, Stats |
 | 1 to 8 | On the Themes page: choose a theme |
+| Left and right | On the Stats page: the other tabs |
 | M | Sound on / off |
 | N | Music on / off |
 | V | Reduced motion on / off |
@@ -256,7 +261,8 @@ The old folder is left where it is.
 
 Beside it, also as plain text: `progress` (the stats for each kind of board, the daily
 lake's best time and the theme chosen), `gallery` (one line per lake) and `replay-beginner`,
-`replay-intermediate`, `replay-expert` and `replay-daily` (the best game of each kind: its
+`replay-intermediate`, `replay-expert`, `replay-hard-intermediate`, `replay-hard-expert` and
+`replay-daily` (the best game of each kind: its
 mines and its moves) and `game` (the game in progress, if there is one: its mines, its
 moves so far and its clock). A game counts from its first sweep. Starting a new lake or going
 to the title gives up the one in progress, which counts as lost; closing the game keeps it
@@ -284,8 +290,8 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
 - `FIRN_WINDOW=540x1100` sets the window size, to check the tall layout.
 - `FIRN_PAUSED=1` pauses before the shot.
 - `FIRN_DIFFICULTY=expert` starts on that board (`beginner`, `intermediate`, `expert`,
-  `custom`, `daily`), and `FIRN_MENU=themes` on that page (`custom`, `themes`, `stats`,
-  `gallery`).
+  `custom`, `daily`, `hard-intermediate`, `hard-expert`), and `FIRN_MENU=themes` on that page
+  (`custom`, `themes`, `stats`, `stats-hard`, `stats-daily`, `gallery`).
 - `FIRN_LOSE=1` makes the shot's last move a step onto thin ice.
 - `FIRN_THEME=6` shows the game in that theme (0 to 7), unlocked or not.
 - `FIRN_TOUCH=1` makes the mouse a finger: hold to mark, drag to pan, the wheel to pinch.
@@ -305,7 +311,8 @@ Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt
   - `field.rs`: where the mines are and the numbers round them.
   - `rng.rs`: the seeded generator.
   - `difficulty.rs`: the boards and the custom board's limits.
-  - `solver.rs`: what can be known from the numbers showing.
+  - `solver.rs`: what can be known from the numbers showing, by basic and by hard rules.
+  - `groups.rs`: the hard rules' reasoning over whole groups of numbers and the mines left.
   - `generate.rs`: no-guess boards.
   - `game.rs`: the rules: sweeping, marking, chording, winning and losing, the moves made.
   - `score.rs`: 3BV and ratings.

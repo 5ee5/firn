@@ -11,7 +11,8 @@
 //! - `FIRN_DIFFICULTY=expert` starts on that board (see [`Difficulty::key`]), skipping the
 //!   title screen.
 //! - `FIRN_LOSE=1` makes the last move a step onto thin ice.
-//! - `FIRN_MENU=custom` opens that screen at the start (also `themes`, `stats`, `gallery`).
+//! - `FIRN_MENU=custom` opens that screen at the start (also `themes`, `stats`,
+//!   `stats-hard`, `stats-daily`, `gallery`).
 //! - `FIRN_THEME=3` shows the game in that theme, unlocked or not.
 
 use macroquad::prelude::get_screen_data;
@@ -125,7 +126,7 @@ pub fn step(game: &mut Game) -> bool {
         game.sweep(first);
         return true;
     }
-    let view = View::of(game).deduce();
+    let view = View::of(game).deduce_at(game.difficulty.level(), game.spec.mines);
     let mines: Vec<usize> = view
         .cells(Know::Mine)
         .filter(|&i| game.cell(i) != Cell::Flagged)
@@ -161,14 +162,15 @@ mod tests {
 
     #[test]
     fn stepping_plays_a_board_to_a_win() {
-        let spec = Spec::new(9, 9, 10);
-        let mut g = Game::new(Difficulty::Beginner, spec, 7);
-        let mut steps = 0;
-        while step(&mut g) {
-            steps += 1;
-            assert!(steps < 200);
+        for d in [Difficulty::Beginner, Difficulty::HardExpert] {
+            let mut g = Game::new(d, d.spec(Spec::new(9, 9, 10), false), 7);
+            let mut steps = 0;
+            while step(&mut g) {
+                steps += 1;
+                assert!(steps < 500);
+            }
+            assert!(g.is_won());
         }
-        assert!(g.is_won());
     }
 
     #[test]

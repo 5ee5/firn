@@ -8,7 +8,7 @@ use crate::core::daily::format_date;
 use crate::core::field::Field;
 use crate::core::{daily, Difficulty};
 use crate::fx::Fx;
-use crate::layout::Layout;
+use crate::layout::{Layout, StatsTab};
 use crate::progress::{Keeper, Picture, Tally, GOALS};
 use crate::theme::{self, alpha, Palette, THEMES};
 
@@ -163,14 +163,16 @@ impl Renderer {
         let pr = &keeper.progress;
         let sub = stats_summary(pr.wins(), pr.best_streak, pr.daily_days);
         self.page("Stats", &sub, l, view);
-        let order = [
-            Difficulty::Beginner,
-            Difficulty::Intermediate,
-            Difficulty::Expert,
-            Difficulty::Daily,
-            Difficulty::Custom,
-        ];
-        for (d, (row, watch)) in order.into_iter().zip(l.stats_rows()) {
+        for (tab, r) in StatsTab::ALL.into_iter().zip(l.stats_tabs()) {
+            let face = if tab == view.stats_tab {
+                Face::Main
+            } else {
+                Face::Snow
+            };
+            self.button(r, tab.name(), face, 1.0, l, view);
+        }
+        let kinds = view.stats_tab.kinds();
+        for (&d, (row, watch)) in kinds.iter().zip(l.stats_rows()) {
             let t = pr.tally(d);
             let replay = keeper.replay(d, view.today).is_some();
             let w = if replay {

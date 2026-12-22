@@ -6,6 +6,7 @@ pub mod difficulty;
 pub mod field;
 pub mod game;
 pub mod generate;
+pub mod groups;
 pub mod rng;
 pub mod score;
 pub mod solver;

@@ -16,7 +16,7 @@ use macroquad::prelude::*;
 use crate::camera::Camera;
 use crate::core::{Difficulty, Game, Spec};
 use crate::fx::Fx;
-use crate::layout::Layout;
+use crate::layout::{Layout, StatsTab};
 use crate::progress::{Keeper, News};
 use crate::theme::{self, alpha, mix, Palette};
 
@@ -100,6 +100,8 @@ pub struct View {
     pub screen: Screen,
     /// Seconds into the title screen.
     pub title_time: f32,
+    /// The tab the stats page is on.
+    pub stats_tab: StatsTab,
     pub muted: bool,
     pub music: bool,
     pub reduced: bool,
