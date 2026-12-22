@@ -350,7 +350,8 @@ came up.
     that otherwise never goes online. The button says which version is running, so the two can be
     compared at a glance. It's off the card, where the pause button is in a game: it isn't a way
     to play.
-101. **On Android the old app's records come over by the clipboard.** Both apps are signed with
+101. **On Android the old app's records come over by the clipboard** (from 0.2.2 only if 105
+    doesn't work). Both apps are signed with
     the same key, but sharing files between them needs a content provider or a shared user id,
     which `cargo-quad-apk` can't declare or which only counts from the first install. The
     clipboard needs no permission, and copying codes used it already. So 0.1.1, a last version
@@ -367,3 +368,12 @@ came up.
     its activity in the same process, which miniquad can't do, and the game crashed: when dark
     mode came on, when a wallpaper brought new colours, or right after installing. `android/Dockerfile`
     changes the one line of `cargo-quad-apk` that lists them, pinned to the version it's in.
+105. **From 0.2.2 the old app's records are fetched, with nothing to press.** 0.1.2 of the old app
+    has a content provider that gives them to this one at its start or when Stats is opened,
+    until they've come over once. `cargo-quad-apk` has no setting for either app's side of that,
+    but `android/Dockerfile` changed a line of it already, and now adds one more. The provider
+    checks that who asks is signed with the same key. A permission in the manifest would too, but
+    Android may not grant one whose app is installed second. The clipboard stays for phones that
+    don't let one app wake another.
+106. **The title says so once,** on the Stats button ("4 old games added"), until Stats is opened.
+    Records that change by themselves should say why.

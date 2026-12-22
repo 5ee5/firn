@@ -893,7 +893,11 @@ impl Keeper {
     /// Takes in the records in `text`, copied from 0.1.0's app: adds its stats to these, and
     /// keeps the best of both apps' lakes and games. Returns how many games there were.
     pub fn bring_in(&mut self, text: &str) -> Result<u32, records::Fault> {
-        let files = records::unpack(text)?;
+        Ok(self.take_in(&records::unpack(text)?))
+    }
+
+    /// The same from the old app's files, each its name and what's in it.
+    pub fn take_in(&mut self, files: &[(String, String)]) -> u32 {
         let file = |name: &str| {
             let found = files.iter().find(|f| f.0 == name);
             found.map_or("", |f| f.1.as_str())
@@ -903,7 +907,7 @@ impl Keeper {
         let games = games.fold(0, u32::saturating_add);
         // Nothing to bring mustn't use up the one time it's done.
         if games == 0 {
-            return Ok(0);
+            return 0;
         }
         self.progress.bring_in(&old);
         self.write("progress", &self.progress.format());
@@ -931,7 +935,18 @@ impl Keeper {
                 self.replays[d.index()] = Some(theirs);
             }
         }
-        Ok(games)
+        games
+    }
+
+    /// Fetches the old app's records if it's there and they haven't been brought over yet.
+    /// Returns how many games there were.
+    pub fn fetch_old(&mut self) -> u32 {
+        if self.progress.brought_in {
+            return 0;
+        }
+        let names = ["progress".to_owned(), "gallery".to_owned()];
+        let names = names.into_iter().chain(Difficulty::ALL.map(replay_file));
+        self.take_in(&platform::old_records(names.collect()))
     }
 
     /// The fastest game of kind `d`, if one is kept. The daily lake's is today's only.
@@ -1244,6 +1259,8 @@ mod tests {
         let empty = records::tests::pack(&[("progress", "beginner.games=0\ntheme=0\n")]);
         assert_eq!(k.bring_in(&empty), Ok(0));
         assert_eq!(k.progress, Progress::default());
+        assert_eq!(k.fetch_old(), 0);
+        assert!(!k.progress.brought_in);
         assert_eq!(k.bring_in(&copy(7.5)), Ok(3));
         assert_eq!(k.progress.tally(Beginner).wins, 2);
         assert_eq!(k.gallery.0.len(), 1);

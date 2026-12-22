@@ -1,7 +1,8 @@
 //! Records on their way from one app to another, as text on the clipboard.
 //!
-//! On Android, 0.1.0 was another app, `rust.mines`, and one app can't read another's files. Its
-//! last version, 0.1.1, copies its files as one text, and this one takes them in from there.
+//! On Android, 0.1.0 was another app, `rust.mines`, and one app can't read another's files. From
+//! 0.1.2 that app hands them over when it's asked (`platform::old_records`). Where the phone
+//! doesn't let it, 0.1.1 and later can copy them as one text, and this one takes them in here.
 //!
 //! The text begins with [`HEAD`]. Each file follows a line with its name, as `== progress`, and
 //! the last line is `== end` and a checksum of all that came before, so a copy that was cut

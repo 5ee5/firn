@@ -207,6 +207,18 @@ pub fn paste() -> Option<String> {
     android::paste()
 }
 
+/// The old app's files called `names`, each with what's in it, as far as it's there and hands
+/// them over. On a desktop [`move_in`] has seen to them.
+#[cfg(not(target_os = "android"))]
+pub fn old_records(_names: Vec<String>) -> Vec<(String, String)> {
+    Vec::new()
+}
+
+#[cfg(target_os = "android")]
+pub fn old_records(names: Vec<String>) -> Vec<(String, String)> {
+    android::old_records(names).unwrap_or_default()
+}
+
 /// Whether the old app's records are on the clipboard. Only a phone has an old app; with
 /// `FIRN_TOUCH` a desktop pretends to.
 #[cfg(not(target_os = "android"))]
@@ -270,6 +282,7 @@ pub fn reduced_motion_default() -> bool {
 /// and the clipboard run during play, so they free their local references as they go.
 #[cfg(target_os = "android")]
 mod android {
+    use std::ffi::{CStr, CString};
     use std::path::PathBuf;
 
     use macroquad::miniquad::native::android::{attach_jni_env, ndk_sys, ACTIVITY};
@@ -404,7 +417,7 @@ mod android {
     /// on the way is cleared.
     unsafe fn framed<T>(work: impl FnOnce(*mut ndk_sys::JNIEnv) -> Option<T>) -> Option<T> {
         let env = attach_jni_env();
-        if (**env).PushLocalFrame.unwrap()(env, 16) != 0 {
+        if (**env).PushLocalFrame.unwrap()(env, 32) != 0 {
             threw(env);
             return None;
         }
@@ -429,7 +442,7 @@ mod android {
 
     /// `clipboard.setPrimaryClip(ClipData.newPlainText("Firn", text))`.
     pub fn copy(text: &str) -> bool {
-        let Ok(text) = std::ffi::CString::new(text) else {
+        let Ok(text) = CString::new(text) else {
             return false;
         };
         // SAFETY: as in `files_dir`; every reference made here is freed by `framed`.
@@ -542,33 +555,89 @@ mod android {
         }
     }
 
+    /// `Uri.parse(text)`.
+    unsafe fn uri(env: *mut ndk_sys::JNIEnv, text: &CStr) -> Option<ndk_sys::jobject> {
+        let class = (**env).FindClass.unwrap()(env, c"android/net/Uri".as_ptr());
+        if threw(env) || class.is_null() {
+            return None;
+        }
+        let parse = (**env).GetStaticMethodID.unwrap()(
+            env,
+            class,
+            c"parse".as_ptr(),
+            c"(Ljava/lang/String;)Landroid/net/Uri;".as_ptr(),
+        );
+        if threw(env) || parse.is_null() {
+            return None;
+        }
+        let text = (**env).NewStringUTF.unwrap()(env, text.as_ptr());
+        let uri = (**env).CallStaticObjectMethod.unwrap()(env, class, parse, text);
+        (!threw(env) && !uri.is_null()).then_some(uri)
+    }
+
+    /// `getContentResolver().call(Uri.parse("content://rust.mines.records"), "records", null,
+    /// null)`, and from the `Bundle` that comes back `getString(name)` for each of `names`. The
+    /// old app's `Records.java` answers. `None` if that app isn't there, or doesn't know how.
+    pub fn old_records(names: Vec<String>) -> Option<Vec<(String, String)>> {
+        // SAFETY: as in `copy`.
+        unsafe {
+            framed(|env| {
+                let uri = uri(env, c"content://rust.mines.records")?;
+                let resolver = call_object_method!(
+                    env,
+                    ACTIVITY,
+                    "getContentResolver",
+                    "()Landroid/content/ContentResolver;"
+                );
+                if threw(env) || resolver.is_null() {
+                    return None;
+                }
+                let method = (**env).NewStringUTF.unwrap()(env, c"records".as_ptr());
+                let nothing: ndk_sys::jobject = std::ptr::null_mut();
+                let bundle = call_object_method!(
+                    env,
+                    resolver,
+                    "call",
+                    "(Landroid/net/Uri;Ljava/lang/String;Ljava/lang/String;Landroid/os/Bundle;)Landroid/os/Bundle;",
+                    uri,
+                    method,
+                    nothing,
+                    nothing
+                );
+                // It throws if there's no such app, or if that says no.
+                if threw(env) || bundle.is_null() {
+                    return None;
+                }
+                let mut files = Vec::new();
+                for name in names {
+                    let key = CString::new(name.as_str()).ok()?;
+                    let key = (**env).NewStringUTF.unwrap()(env, key.as_ptr());
+                    let text = call_object_method!(
+                        env,
+                        bundle,
+                        "getString",
+                        "(Ljava/lang/String;)Ljava/lang/String;",
+                        key
+                    );
+                    if !threw(env) && !text.is_null() {
+                        files.push((name, get_utf_str!(env, text).to_string()));
+                    }
+                }
+                Some(files)
+            })
+        }
+    }
+
     /// `startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)))`: whichever app opens web
     /// pages. It's that app that goes online, so this one needs no permission to.
     pub fn open_page(url: &str) -> bool {
-        let Ok(url) = std::ffi::CString::new(url) else {
+        let Ok(url) = CString::new(url) else {
             return false;
         };
         // SAFETY: as in `copy`.
         let done = unsafe {
             framed(|env| {
-                let uri_class = (**env).FindClass.unwrap()(env, c"android/net/Uri".as_ptr());
-                if threw(env) || uri_class.is_null() {
-                    return None;
-                }
-                let parse = (**env).GetStaticMethodID.unwrap()(
-                    env,
-                    uri_class,
-                    c"parse".as_ptr(),
-                    c"(Ljava/lang/String;)Landroid/net/Uri;".as_ptr(),
-                );
-                if threw(env) || parse.is_null() {
-                    return None;
-                }
-                let url = (**env).NewStringUTF.unwrap()(env, url.as_ptr());
-                let uri = (**env).CallStaticObjectMethod.unwrap()(env, uri_class, parse, url);
-                if threw(env) || uri.is_null() {
-                    return None;
-                }
+                let uri = uri(env, &url)?;
                 let class = (**env).FindClass.unwrap()(env, c"android/content/Intent".as_ptr());
                 if threw(env) || class.is_null() {
                     return None;
@@ -624,7 +693,7 @@ mod android {
             );
             let class = (**env).FindClass.unwrap()(env, c"android/os/VibrationEffect".as_ptr());
             if !threw(env) && !vibrator.is_null() && !class.is_null() {
-                let static_method = |name: &std::ffi::CStr, sig: &std::ffi::CStr| {
+                let static_method = |name: &CStr, sig: &CStr| {
                     let m =
                         (**env).GetStaticMethodID.unwrap()(env, class, name.as_ptr(), sig.as_ptr());
                     if threw(env) {

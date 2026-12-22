@@ -140,6 +140,8 @@ struct App {
     /// to look for them again.
     offer: Offer,
     offer_in: f32,
+    /// How many games the old app gave this time, until the stats page has been opened.
+    brought: u32,
     /// The day the daily board on screen is for.
     day: u64,
     /// A custom-screen button being held, and for how long, so it repeats.
@@ -183,6 +185,7 @@ impl App {
             copied: 0.0,
             offer: Offer::Nothing,
             offer_in: 0.0,
+            brought: 0,
             day: daily::day_of(now()),
             held: None,
             counted: false,
@@ -403,6 +406,17 @@ impl App {
         self.months_back = 0;
         self.offer = Offer::Nothing;
         self.offer_in = 0.0;
+        if screen == Screen::Stats {
+            // The old app may have been updated while this one was open.
+            let now = self.keeper.fetch_old();
+            if now > 0 {
+                self.fx.set_theme(self.keeper.progress.theme);
+            }
+            let games = now + std::mem::take(&mut self.brought);
+            if games > 0 {
+                self.offer = Offer::Done(games);
+            }
+        }
         self.title_time = 0.0;
         self.held = None;
         self.audio.play(Sfx::Button, 0.6);
@@ -500,7 +514,8 @@ async fn main() {
     if let Some(v) = std::env::var_os("FIRN_REDUCED_MOTION") {
         save.reduced_motion = v != "0";
     }
-    let keeper = Keeper::load();
+    let mut keeper = Keeper::load();
+    let brought = keeper.fetch_old();
     // Making the effects takes a moment, longer on a phone: show the sky meanwhile, not black.
     let sky = theme::THEMES[keeper.progress.theme.min(theme::THEMES.len() - 1)]
         .palette
@@ -511,6 +526,7 @@ async fn main() {
     }
     let audio = audio::Audio::load(save.muted, save.music).await;
     let mut app = App::new(touch, save, keeper, audio);
+    app.brought = brought;
     let mut shot = dev::Shot::from_env();
     // The dev hooks start from a clean slate; otherwise a game left part way comes back.
     let hooked = shot.is_some() || dev::Shot::difficulty().is_some() || dev::Shot::menu().is_some();
@@ -921,6 +937,7 @@ async fn main() {
             no_browser: app.no_browser,
             copied: app.copied > 0.0,
             offer: app.offer,
+            brought: app.brought,
             today: shown_day,
             pressing: pointer.pressing,
             hold: pointer.hold.filter(|_| live),

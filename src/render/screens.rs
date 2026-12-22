@@ -465,6 +465,14 @@ impl Renderer {
                 }
                 (TitleItem::Gallery, _) => self.button(r, "Gallery", Face::Snow, 1.0, l, view),
                 (TitleItem::Themes, _) => self.button(r, "Themes", Face::Snow, 1.0, l, view),
+                // The old app's records came by themselves: say so once.
+                _ if view.brought > 0 => {
+                    let sub = match view.brought {
+                        1 => "1 old game added".to_owned(),
+                        n => format!("{n} old games added"),
+                    };
+                    self.button_two(r, "Stats", &sub, Face::Snow, 1.0, l, view)
+                }
                 _ => self.button(r, "Stats", Face::Snow, 1.0, l, view),
             }
         }

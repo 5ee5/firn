@@ -151,6 +151,8 @@ pub struct View {
     pub copied: bool,
     /// The old app's records, to bring over from the stats page.
     pub offer: Offer,
+    /// How many games came from it since the stats page was last open.
+    pub brought: u32,
     /// Today, in days since 1970 UTC, for the daily board's date.
     pub today: u64,
     /// Where the pointer is pressing, to show buttons pressed.
