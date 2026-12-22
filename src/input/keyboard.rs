@@ -34,6 +34,8 @@ pub struct Keys {
     pub gallery: bool,
     pub themes: bool,
     pub stats: bool,
+    /// U: the page with the newest version, from the title screen.
+    pub updates: bool,
 }
 
 /// What was typed this frame, where there's something to type into.
@@ -153,6 +155,7 @@ impl Keyboard {
             gallery: any(&[KeyCode::G]),
             themes: any(&[KeyCode::T]),
             stats: any(&[KeyCode::S]),
+            updates: any(&[KeyCode::U]),
         }
     }
 }

@@ -345,3 +345,8 @@ came up.
     right. Words still read from the left.
 99. **Sound, Music and Vibrate share a row on a phone's pause screen,** so that twelve buttons
     fit a small phone and are still 48 dp high.
+100. **Updates opens the releases page and nothing more.** Checking for a new version would need
+    the internet permission on Android and a way to make requests on every platform, in a game
+    that otherwise never goes online. The button says which version is running, so the two can be
+    compared at a glance. It's off the card, where the pause button is in a game: it isn't a way
+    to play.

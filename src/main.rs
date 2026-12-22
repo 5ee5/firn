@@ -70,6 +70,9 @@ fn time_seed() -> u64 {
         .unwrap_or(0x5eed)
 }
 
+/// Where the newest version is to be had.
+const RELEASES: &str = "https://github.com/5ee5/firn/releases/latest";
+
 /// How long "Copied" shows, in seconds.
 const COPIED_FOR: f32 = 2.0;
 
@@ -127,6 +130,8 @@ struct App {
     /// The code typed on the code screen, and whether Play was pressed on a wrong one.
     code: String,
     refused: bool,
+    /// The last press of Updates found no browser.
+    no_browser: bool,
     /// Seconds left of saying that the board's code was copied.
     copied: f32,
     /// The day the daily board on screen is for.
@@ -168,6 +173,7 @@ impl App {
             seed: dev::Shot::seed(),
             code: String::new(),
             refused: false,
+            no_browser: false,
             copied: 0.0,
             day: daily::day_of(now()),
             held: None,
@@ -586,6 +592,11 @@ async fn main() {
                     None if tapped(TitleItem::Gallery) || keys.gallery => app.go(Screen::Gallery),
                     None if tapped(TitleItem::Themes) || keys.themes => app.go(Screen::Themes),
                     None if tapped(TitleItem::Stats) || keys.stats => app.go(Screen::Stats),
+                    None if controls.tapped_in(l.updates()) || keys.updates => {
+                        app.no_browser = !platform::open_page(RELEASES);
+                        let sfx = [Sfx::Button, Sfx::Refuse][usize::from(app.no_browser)];
+                        app.audio.play(sfx, 0.6);
+                    }
                     None => {}
                 }
             }
@@ -852,6 +863,7 @@ async fn main() {
             code: app.code.clone(),
             read: app.read_code(today),
             refused: app.refused,
+            no_browser: app.no_browser,
             copied: app.copied > 0.0,
             today: shown_day,
             pressing: pointer.pressing,

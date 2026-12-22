@@ -92,7 +92,9 @@ Ready-made builds for Android and Linux are on the
     on screen, so it comes in a moment after the title does.
 - **Screens:**
   - a title screen that writes the name in swept ice, with the boards, the daily lake,
-    Play a code, Gallery, Themes and Stats;
+    Play a code, Gallery, Themes and Stats, and off to the side **Updates**, which says which
+    version you have and opens the releases page in your browser. The game never goes online
+    itself, so it can't tell you when there's a new version;
   - **Gallery:** your six best cleared lakes, the hardest and fastest first, each kept as its
     mines and hung as a small picture in the theme it was cleared in, with its time, 3BV and
     date;
@@ -239,6 +241,7 @@ the click back.
 | C | On the title: play a code. On the results: copy the lake's code |
 | 1 to 6, D | On the title: Beginner, Intermediate, Expert, Custom, Hard Intermediate, Hard Expert, the daily lake |
 | G, T, S | On the title: Gallery, Themes, Stats |
+| U | On the title: Updates |
 | 1 to 8 | On the Themes page: choose a theme |
 | Left and right | On the Stats page: the other tabs |
 | Up and down | On the Stats page's Daily tab: the month before, the month after |

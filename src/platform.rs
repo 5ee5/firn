@@ -207,6 +207,38 @@ pub fn paste() -> Option<String> {
     android::paste()
 }
 
+/// Opens `url` in the player's browser. Returns whether there was one to ask.
+#[cfg(not(target_os = "android"))]
+pub fn open_page(url: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let opener = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let asked = Command::new(opener)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match asked {
+        Ok(mut child) => {
+            // Someone has to wait for it when it's done, and it mustn't be the game.
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn open_page(url: &str) -> bool {
+    android::open_page(url)
+}
+
 /// Reduced motion before the player has chosen. On Android it follows
 /// the system's "Remove animations" setting; desktop starts with motion.
 #[cfg(not(target_os = "android"))]
@@ -354,9 +386,6 @@ mod android {
         }
     }
 
-    /// `getSystemService("vibrator").vibrate(effect)`, with `effect` the predefined
-    /// `VibrationEffect` `id`, or a one-shot of `ms` where those don't exist (before API
-    /// 29). Needs the VIBRATE permission, which the manifest asks for.
     /// Does `work` with room for a few local references, all freed after it. A Java exception
     /// on the way is cleared.
     unsafe fn framed<T>(work: impl FnOnce(*mut ndk_sys::JNIEnv) -> Option<T>) -> Option<T> {
@@ -470,6 +499,69 @@ mod android {
         }
     }
 
+    /// `startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)))`: whichever app opens web
+    /// pages. It's that app that goes online, so this one needs no permission to.
+    pub fn open_page(url: &str) -> bool {
+        let Ok(url) = std::ffi::CString::new(url) else {
+            return false;
+        };
+        // SAFETY: as in `copy`.
+        let done = unsafe {
+            framed(|env| {
+                let uri_class = (**env).FindClass.unwrap()(env, c"android/net/Uri".as_ptr());
+                if threw(env) || uri_class.is_null() {
+                    return None;
+                }
+                let parse = (**env).GetStaticMethodID.unwrap()(
+                    env,
+                    uri_class,
+                    c"parse".as_ptr(),
+                    c"(Ljava/lang/String;)Landroid/net/Uri;".as_ptr(),
+                );
+                if threw(env) || parse.is_null() {
+                    return None;
+                }
+                let url = (**env).NewStringUTF.unwrap()(env, url.as_ptr());
+                let uri = (**env).CallStaticObjectMethod.unwrap()(env, uri_class, parse, url);
+                if threw(env) || uri.is_null() {
+                    return None;
+                }
+                let class = (**env).FindClass.unwrap()(env, c"android/content/Intent".as_ptr());
+                if threw(env) || class.is_null() {
+                    return None;
+                }
+                let make = (**env).GetMethodID.unwrap()(
+                    env,
+                    class,
+                    c"<init>".as_ptr(),
+                    c"(Ljava/lang/String;Landroid/net/Uri;)V".as_ptr(),
+                );
+                if threw(env) || make.is_null() {
+                    return None;
+                }
+                let view =
+                    (**env).NewStringUTF.unwrap()(env, c"android.intent.action.VIEW".as_ptr());
+                let intent = (**env).NewObject.unwrap()(env, class, make, view, uri);
+                if threw(env) || intent.is_null() {
+                    return None;
+                }
+                call_void_method!(
+                    env,
+                    ACTIVITY,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    intent
+                );
+                // It throws if no app opens web pages.
+                (!threw(env)).then_some(())
+            })
+        };
+        done.is_some()
+    }
+
+    /// `getSystemService("vibrator").vibrate(effect)`, with `effect` the predefined
+    /// `VibrationEffect` `id`, or a one-shot of `ms` where those don't exist (before API
+    /// 29). Needs the VIBRATE permission, which the manifest asks for.
     pub fn vibrate(id: i32, ms: i64) {
         // SAFETY: as in `files_dir`. The local frame frees every reference made here,
         // since this thread never returns to Java to free them.

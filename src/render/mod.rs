@@ -144,6 +144,8 @@ pub struct View {
     pub read: Result<Code, Fault>,
     /// Play was pressed on a code that isn't one.
     pub refused: bool,
+    /// Updates was pressed, and there was no browser to open the page.
+    pub no_browser: bool,
     /// The board's code was just copied.
     pub copied: bool,
     /// Today, in days since 1970 UTC, for the daily board's date.

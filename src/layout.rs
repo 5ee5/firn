@@ -292,6 +292,23 @@ impl Layout {
         Rect::new(self.hud.x, y, self.hud.w, h)
     }
 
+    /// The title screen's Updates button, off its card: where the pause button is in a game.
+    pub fn updates(&self) -> Rect {
+        if !self.tall {
+            // The foot of the column, which Show me shares in a game.
+            let x = self.pause.x.min(self.hint.x);
+            let right = self.pause.right().max(self.hint.right());
+            return Rect::new(x, self.pause.y, right - x, self.pause.h);
+        }
+        let w = (self.unit * 8.0).max(self.pause.w);
+        let x = if self.left_handed {
+            self.pause.x
+        } else {
+            self.pause.right() - w
+        };
+        Rect::new(x, self.pause.y, w, self.pause.h)
+    }
+
     /// The two halves of the Sweep / Mark switch, Sweep's first: on the left, or for the left
     /// hand on the right.
     pub fn mode_halves(&self) -> Option<[Rect; 2]> {
@@ -786,6 +803,18 @@ mod tests {
             for (other, o) in &buttons[i + 1..] {
                 assert!(!overlap(*r, *o), "{item:?} over {other:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_updates_button_is_beside_the_titles_card_and_big_enough() {
+        for l in layouts() {
+            let r = l.updates();
+            let at = format!("{}x{}: {r:?}", l.width, l.height);
+            assert!(inside(l.hud, r), "{at}");
+            assert!(!overlap(r, l.title_card()), "{at}");
+            assert!(r.w >= l.unit * 8.0 - 0.01 && r.h >= l.unit * 3.0, "{at}");
+            assert!(r.w >= l.tap && r.h >= l.tap - 0.01, "{at}");
         }
     }
 

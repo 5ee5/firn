@@ -468,6 +468,13 @@ impl Renderer {
                 _ => self.button(r, "Stats", Face::Snow, 1.0, l, view),
             }
         }
+        let version = concat!("This is ", env!("CARGO_PKG_VERSION"));
+        let sub = if view.no_browser {
+            "No browser to open"
+        } else {
+            version
+        };
+        self.button_two(l.updates(), "Updates", sub, Face::Snow, 1.0, l, view);
         if !l.tall {
             // The shore stays quiet: the name, what the game is, and the keys.
             let h = l.hud;
@@ -491,6 +498,7 @@ impl Renderer {
                     "D  Daily",
                     "C  Play a code",
                     "G T S  Gallery, themes, stats",
+                    "U  Updates",
                     "Enter  Play the lit one",
                     "M  Sound",
                     "N  Music",
