@@ -1,6 +1,6 @@
 [package]
 name = "firn"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Firn: a no-guess Minesweeper on a frozen lake"
 license = "MIT"
@@ -25,7 +25,7 @@ lto = "thin"
 # change without everyone having to install afresh. (0.1.0 was `rust.mines`.)
 package_name = "rust.firn"
 label = "Firn"
-version_code = 3
+version_code = 4
 # The SDK it compiles and targets, the newest platform in the
 # notfl3/cargo-apk image. Google Play needs a newer target than this.
 android_version = 31
