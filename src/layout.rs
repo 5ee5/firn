@@ -350,6 +350,19 @@ impl Layout {
         Rect::new(card.center().x - w / 2.0, card.bottom() - pad - bh, w, bh)
     }
 
+    /// The foot of the stats page: Back, and a wider button that copies the records.
+    pub fn stats_foot(&self) -> (Rect, Rect) {
+        let (card, back) = (self.page(), self.page_back());
+        let gap = self.unit * 0.7;
+        let w = (card.w - 2.0 * self.unit * 1.4).min(self.unit * 28.0);
+        let x = card.center().x - w / 2.0;
+        let left = (w - gap) * 0.36;
+        (
+            Rect::new(x, back.y, left, back.h),
+            Rect::new(x + left + gap, back.y, w - gap - left, back.h),
+        )
+    }
+
     /// What's left of a page between its heading and its Back button.
     pub fn page_body(&self) -> Rect {
         let card = self.page();
@@ -571,6 +584,12 @@ mod tests {
                 assert!(watch.w < row.w * 0.4, "{at}");
                 assert!(rows[i + 1..].iter().all(|o| !overlap(*row, o.0)), "{at}");
             }
+            let (left, copy) = l.stats_foot();
+            for r in [left, copy] {
+                assert!(inside(page, r) && r.y >= body.bottom(), "{at}: {r:?}");
+                assert!(r.w >= l.tap && r.h >= l.tap * 0.99, "{at}: {r:?}");
+            }
+            assert!(!overlap(left, copy), "{at}");
             // A finger can press Back and Watch.
             if l.tap > 0.0 {
                 assert!(

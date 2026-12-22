@@ -11,6 +11,7 @@ mod layout;
 mod music;
 mod platform;
 mod progress;
+mod records;
 mod render;
 mod save;
 mod synth;
@@ -113,6 +114,8 @@ struct App {
     /// The Sweep / Mark switch is on Mark.
     marking: bool,
     title_time: f32,
+    /// The records were just copied for the new app, or couldn't be.
+    sent: Option<bool>,
     /// The seed for the next board, if one is waiting: the first board's, from `MINES_SEED`.
     seed: Option<u64>,
     /// The day the daily board on screen is for.
@@ -147,6 +150,7 @@ impl App {
             looking: false,
             marking: false,
             title_time: 0.0,
+            sent: None,
             seed: dev::Shot::seed(),
             day: daily::day_of(now()),
             held: None,
@@ -258,6 +262,7 @@ impl App {
         self.watching = None;
         self.screen = screen;
         self.title_time = 0.0;
+        self.sent = None;
         self.held = None;
         self.audio.play(Sfx::Button, 0.6);
     }
@@ -499,7 +504,16 @@ async fn main() {
                 }
             }
             Screen::Themes | Screen::Stats | Screen::Gallery => {
-                if keys.pause || controls.tapped_in(l.page_back()) {
+                // The stats page has its Back beside the button that copies the records.
+                let (left, copy) = l.stats_foot();
+                let copies = app.touch && app.screen == Screen::Stats;
+                let back = if copies { left } else { l.page_back() };
+                if copies && controls.tapped_in(copy) {
+                    let done = platform::copy(&app.keeper.packed());
+                    app.sent = Some(done);
+                    let sfx = if done { Sfx::Button } else { Sfx::Refuse };
+                    app.audio.play(sfx, 0.6);
+                } else if keys.pause || controls.tapped_in(back) {
                     app.go(Screen::Title);
                 } else if app.screen == Screen::Themes {
                     let tapped = l.theme_tiles().iter().position(|&r| controls.tapped_in(r));
@@ -621,6 +635,7 @@ async fn main() {
         let view = View {
             screen: app.screen,
             title_time: app.title_time,
+            sent: app.sent,
             muted: app.save.muted,
             music: app.save.music,
             reduced: app.save.reduced_motion,

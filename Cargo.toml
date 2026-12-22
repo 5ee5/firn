@@ -1,6 +1,6 @@
 [package]
 name = "mines"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Firn: a no-guess Minesweeper on a frozen lake"
 license = "MIT"
@@ -23,8 +23,9 @@ lto = "thin"
 [package.metadata.android]
 # The app's id on the phone. It can't change once people have installed it.
 package_name = "rust.mines"
-label = "Firn"
-version_code = 1
+# The new app is Firn too, and both are on the phone while the records move.
+label = "Firn (old)"
+version_code = 2
 # The SDK it compiles and targets, the newest platform in the
 # notfl3/cargo-apk image. Google Play needs a newer target than this.
 android_version = 31

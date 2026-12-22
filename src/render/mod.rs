@@ -100,6 +100,8 @@ pub struct View {
     pub screen: Screen,
     /// Seconds into the title screen.
     pub title_time: f32,
+    /// The records were just copied for the new app, or couldn't be.
+    pub sent: Option<bool>,
     pub muted: bool,
     pub music: bool,
     pub reduced: bool,

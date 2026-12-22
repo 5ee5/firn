@@ -68,13 +68,13 @@ pub fn stats_lines(d: Difficulty, t: &Tally) -> Vec<String> {
 }
 
 impl Renderer {
-    /// A page's card, heading and Back button.
-    fn page(&self, title: &str, sub: &str, l: &Layout, view: &View) {
+    /// A page's card, heading and Back button, which is at `back`.
+    fn page(&self, title: &str, sub: &str, back: Rect, l: &Layout, view: &View) {
         let card = l.page();
         self.card(card, l);
         self.heading(card, title, Some(sub), l);
         let label = if view.touch { "Back" } else { "Back (Esc)" };
-        self.button(l.page_back(), label, Face::Snow, 1.0, l, view);
+        self.button(back, label, Face::Snow, 1.0, l, view);
     }
 
     // ---------- themes ----------
@@ -104,7 +104,7 @@ impl Renderer {
             .filter(|&i| keeper.progress.unlocked(i))
             .count();
         let sub = format!("{open} of {} unlocked by playing", THEMES.len());
-        self.page("Themes", &sub, l, view);
+        self.page("Themes", &sub, l.page_back(), l, view);
         for (i, r) in l.theme_tiles().into_iter().enumerate() {
             let unlocked = keeper.progress.unlocked(i);
             let chosen = fx.theme() == i;
@@ -162,7 +162,20 @@ impl Renderer {
         let p = pal();
         let pr = &keeper.progress;
         let sub = stats_summary(pr.wins(), pr.best_streak, pr.daily_days);
-        self.page("Stats", &sub, l, view);
+        // The new app on the phone can't read this one's files, but it can be given a copy.
+        // On a desktop it finds them by itself.
+        if view.touch {
+            let (back, copy) = l.stats_foot();
+            self.page("Stats", &sub, back, l, view);
+            let (label, sub, face) = match view.sent {
+                None => ("Copy my records", "To take to the new Firn", Face::Main),
+                Some(true) => ("Copied", "Now open Stats in the new Firn", Face::Snow),
+                Some(false) => ("Copy my records", "That didn't work. Try again", Face::Main),
+            };
+            self.button_two(copy, label, sub, face, 1.0, l, view);
+        } else {
+            self.page("Stats", &sub, l.page_back(), l, view);
+        }
         let order = [
             Difficulty::Beginner,
             Difficulty::Intermediate,
@@ -304,7 +317,7 @@ impl Renderer {
         } else {
             "Your best lakes: the hardest, cleared fastest"
         };
-        self.page("Gallery", sub, l, view);
+        self.page("Gallery", sub, l.page_back(), l, view);
         for (i, r) in l.gallery_frames().into_iter().enumerate() {
             self.frame(r, keeper.gallery.0.get(i), i, l);
         }

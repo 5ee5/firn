@@ -243,3 +243,10 @@ came up.
     be retaken exactly after a change (`MINES_SCREENSHOT`, `MINES_SEED`, `MINES_THEME`,
     `MINES_TOUCH`). They're the only image files in the repo besides the launcher icon; the
     game itself still draws everything in code.
+69. **0.1.1 is this app's last version.** From 0.2.0 on Firn is another app on Android,
+    `rust.firn`, which can't read this one's files. So on a phone the Stats page has a button that
+    copies them as one text, with a checksum, for 0.2.1's Stats page to take in. On a desktop the
+    new version finds them by itself. It's called "Firn (old)", to tell the two apart.
+70. **The app says it handles every settings change itself.** Otherwise Android restarts its
+    activity in the same process, which miniquad can't do, and the game crashed when dark mode
+    came on, say. `android/Dockerfile` and `android/res/values/integers.xml` do it.

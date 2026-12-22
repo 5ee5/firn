@@ -16,6 +16,7 @@ use crate::core::field::Field;
 use crate::core::game::{Move, MoveKind};
 use crate::core::{score, Difficulty, Game, Phase};
 use crate::platform;
+use crate::records;
 use crate::save::write_atomic;
 use crate::theme::THEMES;
 
@@ -688,6 +689,18 @@ impl Keeper {
             }
         }
         Some(news)
+    }
+
+    /// The stats, the gallery and the best games, as one text for the new app to take in.
+    pub fn packed(&self) -> String {
+        let mut files = vec![
+            ("progress".to_owned(), self.progress.format()),
+            ("gallery".to_owned(), self.gallery.format()),
+        ];
+        for (d, replay) in Difficulty::ALL.into_iter().zip(&self.replays) {
+            files.extend(replay.as_ref().map(|r| (replay_file(d), r.format())));
+        }
+        records::pack(&files)
     }
 
     /// The fastest game of kind `d`, if one is kept. The daily lake's is today's only.

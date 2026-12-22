@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The activity's configChanges: every bit, so every kind of settings change.
+
+         When a setting changes that an app doesn't say it handles, Android starts its activity
+         again in the same process. miniquad can't start twice, and the game crashed: when dark
+         mode came on, with new colours from a wallpaper, or right after installing. The game
+         asks for the screen's size every frame, and none of the others matter to it.
+
+         It's a number because some kinds, a wallpaper's colours among them, have no name to
+         list them by. -->
+    <add-resource type="integer" name="handled_changes" />
+    <integer name="handled_changes">-1</integer>
+</resources>

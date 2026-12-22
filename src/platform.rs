@@ -138,6 +138,20 @@ pub fn vibrate(b: crate::haptics::Buzz) {
     android::vibrate(effect, ms);
 }
 
+/// Puts `text` where other apps can paste it from. Returns whether that worked, as far as
+/// anyone can tell.
+#[cfg(not(target_os = "android"))]
+pub fn copy(text: &str) -> bool {
+    macroquad::miniquad::window::clipboard_set(text);
+    true
+}
+
+// miniquad has no clipboard on Android.
+#[cfg(target_os = "android")]
+pub fn copy(text: &str) -> bool {
+    android::copy(text)
+}
+
 /// Reduced motion before the player has chosen. On Android it follows
 /// the system's "Remove animations" setting; desktop starts with motion.
 #[cfg(not(target_os = "android"))]
@@ -155,10 +169,11 @@ pub fn reduced_motion_default() -> bool {
 /// runs during play, so it frees its local references as it goes.
 #[cfg(target_os = "android")]
 mod android {
+    use std::ffi::CString;
     use std::path::PathBuf;
 
     use macroquad::miniquad::native::android::{attach_jni_env, ndk_sys, ACTIVITY};
-    use macroquad::miniquad::{call_object_method, get_utf_str};
+    use macroquad::miniquad::{call_object_method, call_void_method, get_utf_str};
 
     /// Clear a pending Java exception, so a failed call is just `None`.
     unsafe fn threw(env: *mut ndk_sys::JNIEnv) -> bool {
@@ -283,6 +298,76 @@ mod android {
             );
             ok != 0 && count > 0
         }
+    }
+
+    /// Does `work` with room for a few local references, all freed after it. A Java exception
+    /// on the way is cleared.
+    unsafe fn framed<T>(work: impl FnOnce(*mut ndk_sys::JNIEnv) -> Option<T>) -> Option<T> {
+        let env = attach_jni_env();
+        if (**env).PushLocalFrame.unwrap()(env, 16) != 0 {
+            threw(env);
+            return None;
+        }
+        let done = work(env);
+        threw(env);
+        (**env).PopLocalFrame.unwrap()(env, std::ptr::null_mut());
+        done
+    }
+
+    /// `getSystemService("clipboard")`: the `ClipboardManager`.
+    unsafe fn clipboard(env: *mut ndk_sys::JNIEnv) -> Option<ndk_sys::jobject> {
+        let name = (**env).NewStringUTF.unwrap()(env, c"clipboard".as_ptr());
+        let manager = call_object_method!(
+            env,
+            ACTIVITY,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            name
+        );
+        (!threw(env) && !manager.is_null()).then_some(manager)
+    }
+
+    /// `clipboard.setPrimaryClip(ClipData.newPlainText(LABEL, text))`.
+    pub fn copy(text: &str) -> bool {
+        let texts = (CString::new(crate::records::LABEL), CString::new(text));
+        let (Ok(label), Ok(text)) = texts else {
+            return false;
+        };
+        // SAFETY: as in `files_dir`; every reference made here is freed by `framed`.
+        let done = unsafe {
+            framed(|env| {
+                let manager = clipboard(env)?;
+                let class = (**env).FindClass.unwrap()(env, c"android/content/ClipData".as_ptr());
+                if threw(env) || class.is_null() {
+                    return None;
+                }
+                let make = (**env).GetStaticMethodID.unwrap()(
+                    env,
+                    class,
+                    c"newPlainText".as_ptr(),
+                    c"(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"
+                        .as_ptr(),
+                );
+                if threw(env) || make.is_null() {
+                    return None;
+                }
+                let label = (**env).NewStringUTF.unwrap()(env, label.as_ptr());
+                let text = (**env).NewStringUTF.unwrap()(env, text.as_ptr());
+                let clip = (**env).CallStaticObjectMethod.unwrap()(env, class, make, label, text);
+                if threw(env) || clip.is_null() {
+                    return None;
+                }
+                call_void_method!(
+                    env,
+                    manager,
+                    "setPrimaryClip",
+                    "(Landroid/content/ClipData;)V",
+                    clip
+                );
+                (!threw(env)).then_some(())
+            })
+        };
+        done.is_some()
     }
 
     /// `getSystemService("vibrator").vibrate(effect)`, with `effect` the predefined
