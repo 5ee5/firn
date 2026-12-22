@@ -152,11 +152,20 @@ impl View {
     /// same view with the mines they find marked [`Know::Mine`] and the cells they find safe
     /// marked [`Know::Safe`].
     pub fn deduce(self) -> View {
-        self.deduce_at(Level::Basic, 0)
+        self.follow(Level::Basic, None)
     }
 
     /// The same with the rules of `level`, on a board with `mines` mines in all.
     pub fn deduce_at(self, level: Level, mines: usize) -> View {
+        self.follow(level, Some(mines))
+    }
+
+    /// Everything the numbers say, taken all together, without counting the mines left.
+    pub fn deduce_by_numbers(self) -> View {
+        self.follow(Level::Hard, None)
+    }
+
+    fn follow(self, level: Level, mines: Option<usize>) -> View {
         let n = self.know.len();
         let mut run = Run::new(self, None, level, mines);
         for i in 0..n {
@@ -206,6 +215,13 @@ impl View {
             }
         }
         (c.len > 0).then_some(c)
+    }
+
+    /// Every open number that still has covered neighbours, with the cell it's on.
+    pub fn numbers(&self) -> Vec<(usize, Constraint)> {
+        (0..self.know.len())
+            .filter_map(|i| Some((i, self.constraint(i)?)))
+            .collect()
     }
 
     /// What number `i` says on its own.
@@ -259,7 +275,7 @@ impl View {
     /// What takes the hard solver, once the two rules have nothing more to give: each group of
     /// numbers that says something, or failing that, what the mines left say. Everything here
     /// is certain, and nothing certain is missing: when this is empty, only luck gets further.
-    fn grouped(&self, mines: usize) -> Vec<Step> {
+    fn grouped(&self, mines: Option<usize>) -> Vec<Step> {
         let numbers: Vec<Constraint> = (0..self.know.len())
             .filter_map(|i| self.constraint(i))
             .collect();
@@ -272,9 +288,9 @@ impl View {
             .into_iter()
             .map(|c| step(Rule::Group, c))
             .collect();
-        if !steps.is_empty() {
+        let (Some(mines), true) = (mines, steps.is_empty()) else {
             return steps;
-        }
+        };
         let found = self.cells(Know::Mine).count();
         let touched = |i: usize| {
             self.around(i)
@@ -333,8 +349,8 @@ struct Run<'a> {
     field: Option<&'a Field>,
     view: View,
     level: Level,
-    /// The mines on the whole board, which only the hard solver counts.
-    mines: usize,
+    /// The mines on the whole board, if they may be counted, which only the hard solver does.
+    mines: Option<usize>,
     /// Numbers to look at again, alone and in pairs.
     alone: VecDeque<usize>,
     paired: VecDeque<usize>,
@@ -347,7 +363,7 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(view: View, field: Option<&'a Field>, level: Level, mines: usize) -> Self {
+    fn new(view: View, field: Option<&'a Field>, level: Level, mines: Option<usize>) -> Self {
         let n = view.know.len();
         Self {
             field,
@@ -462,7 +478,7 @@ pub fn solve(field: &Field, start: usize) -> Solution {
 /// of `level` go.
 pub fn solve_at(level: Level, field: &Field, start: usize) -> Solution {
     let view = View::new(field.width(), field.height());
-    let mut run = Run::new(view, Some(field), level, field.mine_count());
+    let mut run = Run::new(view, Some(field), level, Some(field.mine_count()));
     run.learn(start, false);
     run.run();
     let solved = run.cleared();
@@ -789,7 +805,7 @@ mod tests {
                 if v.cells(Know::Unknown).next().is_none() {
                     break;
                 }
-                let steps = v.grouped(mines);
+                let steps = v.grouped(Some(mines));
                 let rule = steps.first().map(|s| s.rule);
                 assert!(steps.iter().all(|s| Some(s.rule) == rule));
                 let found = (

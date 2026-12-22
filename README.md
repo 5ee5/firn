@@ -41,6 +41,10 @@ Ready-made builds for Android and Linux are on the
 - **The daily lake:** one Intermediate board a day, the same for everyone, with its first cell
   marked so that it really is the same. Your best time for it is kept for the day. The day
   turns at midnight UTC.
+- **Hints:** stuck? "Show me" (or H) rings a cell that's certainly safe and lights the numbers
+  that prove it, as few of them as will do. It doesn't sweep the cell for you. A game with a
+  hint in it is marked "assisted": it counts in your stats like any other, but sets no best
+  time and gets no gallery place or replay.
 - **Marks:** a sprig on thin ice; optionally a `?` drawn in the snow (off by default, on the
   pause screen). The counter shows the sprigs you have left.
 - **Sweeping round a number** (chording): once a number has as many sprigs round it as it
@@ -215,6 +219,7 @@ the click back.
 | F | Mark the cell under the cursor or the mouse |
 | + and −, 0 | Zoom in and out; the whole lake again |
 | Esc or P | Pause, carry on; from the results or a page, back to the title; stop a replay |
+| H | Show me: a cell that's safe, and the numbers that prove it |
 | R | New lake |
 | 1 to 6, D | On the title: Beginner, Intermediate, Expert, Custom, Hard Intermediate, Hard Expert, the daily lake |
 | G, T, S | On the title: Gallery, Themes, Stats |
@@ -233,6 +238,7 @@ the click back.
 | Hold on snow | Mark it. A ring closes round the cell and the phone ticks; no need to lift |
 | Tap a number | Sweep round it, once it has its sprigs |
 | Sweep / Mark switch (under the lake) | What a tap on snow does |
+| Show me button (beside the switch) | Ring a cell that's safe, and light the numbers that prove it |
 | Two fingers | Pinch to zoom, and move the lake |
 | One-finger drag | Move a zoomed-in lake |
 | Pause button (top right) or Back | Pause |
@@ -313,6 +319,7 @@ Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt
   - `difficulty.rs`: the boards and the custom board's limits.
   - `solver.rs`: what can be known from the numbers showing, by basic and by hard rules.
   - `groups.rs`: the hard rules' reasoning over whole groups of numbers and the mines left.
+  - `hint.rs`: a safe cell to show, and the fewest numbers that prove it.
   - `generate.rs`: no-guess boards.
   - `game.rs`: the rules: sweeping, marking, chording, winning and losing, the moves made.
   - `score.rs`: 3BV and ratings.

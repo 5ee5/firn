@@ -295,6 +295,8 @@ impl Renderer {
                     self.draw_watching_hint(game, l, view);
                 } else if game.is_paused() {
                     self.draw_pause(l, view);
+                } else if game.hint().is_some() {
+                    self.draw_hint_line(game, l, cam);
                 } else if let Some(t) = game.over_for() {
                     if !view.looking {
                         self.draw_results(game, l, t, view);

@@ -384,6 +384,20 @@ impl Renderer {
             let p = cam.cell_pos(i) + Vec2::splat(s * (1.0 - k) / 2.0);
             hole(p, s * k, seed(cols, i), game.was_hit(i), k.min(1.0));
         }
+        if let Some(h) = game.hint().filter(|_| !paused && !game.is_over()) {
+            // A hint: lamplight on the numbers that prove it, and a ring on the cell.
+            for &i in &h.numbers {
+                let r = cam.cell_rect(i);
+                // A frame and no tint, which would dim the number itself.
+                let w = (s * 0.08).max(2.0);
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, w * 2.0, pl.lamp);
+            }
+            let c = cam.cell_pos(h.cell) + Vec2::splat(s / 2.0);
+            // Dark under the lamp's colour, which is faint on snow.
+            let w = (s * 0.1).max(2.0);
+            draw_circle_lines(c.x, c.y, s * 0.33, w * 1.9, pl.trace);
+            draw_circle_lines(c.x, c.y, s * 0.33 + w * 0.45, w, pl.lamp);
+        }
         if let Some(i) = view.cursor.filter(|_| !paused) {
             // The keyboard's cursor: a lamp-lit frame.
             let r = cam.cell_rect(i);

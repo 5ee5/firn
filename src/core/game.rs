@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use super::difficulty::{Difficulty, Spec};
 use super::field::{neighbours, Field};
 use super::generate::generate;
+use super::hint::{hint, Hint};
 use super::rng::Rng;
 use super::score;
 
@@ -41,6 +42,8 @@ pub enum Action {
         questions: bool,
     },
     TogglePause,
+    /// Shows a cell that can be known to be safe, and why. The game counts as assisted after.
+    Hint,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +77,10 @@ pub enum Event {
         planted: Vec<usize>,
     },
     Paused(bool),
+    /// This cell is being shown, with the numbers that prove it.
+    Hinted {
+        cell: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +113,10 @@ pub struct Game {
     pub time: f32,
     /// Every move so far, in order.
     pub moves: Vec<Move>,
+    /// Whether a hint was ever shown: such a game gets no best time, gallery place or replay.
+    pub assisted: bool,
+    /// The hint being shown, until the next move.
+    hint: Option<Hint>,
     /// The mines, once they're laid.
     field: Option<Field>,
     cells: Vec<Cell>,
@@ -135,6 +146,8 @@ impl Game {
             paused: false,
             time: 0.0,
             moves: Vec::new(),
+            assisted: false,
+            hint: None,
             field: None,
             cells: vec![Cell::Hidden; spec.cells()],
             flags: 0,
@@ -223,7 +236,26 @@ impl Game {
             Action::Sweep(i) => self.sweep(i),
             Action::Mark { cell, questions } => self.mark(cell, questions),
             Action::TogglePause => self.toggle_pause(),
+            Action::Hint => self.ask(),
         }
+    }
+
+    /// Looks for a hint to show. Before the first sweep there's nothing to know, and nothing
+    /// is held against the player for asking.
+    fn ask(&mut self) {
+        if !self.live() || self.phase == Phase::Ready {
+            return;
+        }
+        self.hint = hint(self);
+        if let Some(h) = &self.hint {
+            self.assisted = true;
+            self.events.push(Event::Hinted { cell: h.cell });
+        }
+    }
+
+    /// The hint being shown, if there is one.
+    pub fn hint(&self) -> Option<&Hint> {
+        self.hint.as_ref()
     }
 
     /// The seed of the board that follows this one: its own again for the daily lake, which is
@@ -393,6 +425,8 @@ impl Game {
 
     fn record(&mut self, kind: MoveKind, cell: usize) {
         self.moves.push(Move { kind, cell });
+        // The board is about to be another one.
+        self.hint = None;
     }
 
     /// Plays a recorded move. Returns whether it did what the record says it did.
@@ -794,6 +828,31 @@ mod tests {
         g.sweep(mine);
         g.update(3.0);
         assert_eq!((g.time, g.over_for()), (2.0, Some(3.0)));
+    }
+
+    #[test]
+    fn a_hint_shows_a_safe_cell_without_opening_it_and_marks_the_game() {
+        let mut g = beginner(3);
+        // Nothing to show yet, and no harm in asking.
+        g.apply(Action::Hint);
+        assert!(g.hint().is_none() && !g.assisted && g.take_events().is_empty());
+        g.sweep(40);
+        assert!(!g.assisted);
+        g.take_events();
+        let (open, moves) = (g.open, g.moves.len());
+        g.apply(Action::Hint);
+        let h = g.hint().cloned().unwrap();
+        assert_eq!(g.take_events(), [Event::Hinted { cell: h.cell }]);
+        assert!(g.assisted && !g.field().is_mine(h.cell));
+        assert_eq!((g.open, g.moves.len()), (open, moves));
+        assert_eq!(g.cell(h.cell), Cell::Hidden);
+        // It stays until the next move, and the mark for good.
+        g.toggle_pause();
+        g.apply(Action::Hint);
+        g.toggle_pause();
+        assert_eq!(g.hint(), Some(&h));
+        g.sweep(h.cell);
+        assert!(g.hint().is_none() && g.assisted);
     }
 
     #[test]

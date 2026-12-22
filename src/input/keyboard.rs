@@ -14,6 +14,8 @@ pub struct Keys {
     pub confirm: bool,
     /// F: mark the cell under the cursor or the mouse.
     pub mark: bool,
+    /// H: show a cell that can be worked out.
+    pub hint: bool,
     pub quit: bool,
     /// Android's Back button.
     pub back: bool,
@@ -94,6 +96,7 @@ impl Keyboard {
             motion: any(&[KeyCode::V]),
             confirm: any(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space]),
             mark: any(&[KeyCode::F]),
+            hint: any(&[KeyCode::H]),
             quit: any(&[KeyCode::Q]),
             back: any(&[KeyCode::Back]),
             step,

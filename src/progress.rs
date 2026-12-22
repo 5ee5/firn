@@ -6,7 +6,8 @@
 //! - `gallery`: the best finished lakes, each kept as where its mines were;
 //! - `replay-<kind>`: the fastest game of each kind, as its mines and its moves, to watch.
 //!
-//! A game counts once its first cell is swept: won, lost, or given up. Each file is text,
+//! A game counts once its first cell is swept: won, lost, or given up. One won with hints counts
+//! as a win but sets no best time, and isn't hung in the gallery or kept as a replay. Each file is text,
 //! written atomically, and a line that can't be read is skipped, like `save`.
 
 use std::fs;
@@ -77,6 +78,8 @@ pub struct Outcome {
     pub bv: u32,
     /// The day it ended on, in days since 1970 (UTC), as the daily lake counts them.
     pub day: u64,
+    /// A hint was used.
+    pub assisted: bool,
 }
 
 impl Outcome {
@@ -89,6 +92,7 @@ impl Outcome {
             time: game.time,
             bv: game.three_bv(),
             day,
+            assisted: game.assisted,
         })
     }
 }
@@ -190,10 +194,12 @@ impl Progress {
             t.wins += 1;
             t.streak += 1;
             t.best_streak = t.best_streak.max(t.streak);
-            t.best_time = Some(t.best_time.map_or(o.time, |b| b.min(o.time)));
+            if !o.assisted {
+                t.best_time = Some(t.best_time.map_or(o.time, |b| b.min(o.time)));
+                t.best_rate = t.best_rate.max(score::per_second(o.bv, o.time));
+            }
             t.win_time += f64::from(o.time);
             t.win_bv += u64::from(o.bv);
-            t.best_rate = t.best_rate.max(score::per_second(o.bv, o.time));
         } else {
             t.streak = 0;
         }
@@ -205,13 +211,14 @@ impl Progress {
             if self.daily_day != Some(o.day) {
                 self.daily_days += 1;
                 self.daily_day = Some(o.day);
-                self.daily_time = Some(o.time);
-            } else {
+                self.daily_time = None;
+            }
+            if !o.assisted {
                 self.daily_time = Some(self.daily_time.map_or(o.time, |b| b.min(o.time)));
             }
         }
         News {
-            best: o.won && counts && previous.is_none_or(|b| o.time < b),
+            best: o.won && counts && !o.assisted && previous.is_none_or(|b| o.time < b),
             previous,
             unlocked: (0..THEMES.len())
                 .filter(|&i| self.unlocked(i) && !before[i])
@@ -286,8 +293,12 @@ impl Progress {
             "streak={}\nbest_streak={}\ndaily_days={}\n",
             self.streak, self.best_streak, self.daily_days
         );
-        if let (Some(day), Some(time)) = (self.daily_day, self.daily_time) {
-            out += &format!("daily_day={day}\ndaily_time={time}\n");
+        if let Some(day) = self.daily_day {
+            out += &format!("daily_day={day}\n");
+            // There's none if today's lake has only been cleared with hints.
+            if let Some(time) = self.daily_time {
+                out += &format!("daily_time={time}\n");
+            }
         }
         out + &format!("theme={}\n", self.theme)
     }
@@ -461,6 +472,14 @@ pub struct Replay {
     pub moves: Vec<Move>,
 }
 
+/// What a file of `key=value` lines gives for `key`.
+fn value_of<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim())
+}
+
 fn kind_letter(k: MoveKind) -> char {
     match k {
         MoveKind::Sweep => 's',
@@ -531,12 +550,7 @@ impl Replay {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let value = |key: &str| {
-            text.lines()
-                .filter_map(|l| l.split_once('='))
-                .find(|(k, _)| k.trim() == key)
-                .map(|(_, v)| v.trim())
-        };
+        let value = |key: &str| value_of(text, key);
         let (w, h) = value("size")?.split_once('x')?;
         let (width, height) = size(w.parse().ok()?, h.parse().ok()?)?;
         let time: f32 = value("time")?.parse().ok()?;
@@ -570,6 +584,8 @@ impl Replay {
 pub struct Kept {
     pub so_far: Replay,
     pub day: u64,
+    /// A hint was used, which leaving and coming back doesn't undo.
+    pub assisted: bool,
 }
 
 impl Kept {
@@ -587,6 +603,7 @@ impl Kept {
                 moves: game.moves.clone(),
             },
             day,
+            assisted: game.assisted,
         })
     }
 
@@ -599,6 +616,7 @@ impl Kept {
             return None;
         }
         g.time = self.so_far.time;
+        g.assisted = self.assisted;
         g.toggle_pause();
         // Nothing of this happened just now: no sounds, no motion.
         g.take_events();
@@ -606,21 +624,20 @@ impl Kept {
     }
 
     pub fn format(&self) -> String {
-        format!("{}day={}\n", self.so_far.format(), self.day)
+        format!(
+            "{}day={}\nassisted={}\n",
+            self.so_far.format(),
+            self.day,
+            u8::from(self.assisted)
+        )
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let day = text
-            .lines()
-            .filter_map(|l| l.split_once('='))
-            .find(|(k, _)| k.trim() == "day")?
-            .1
-            .trim()
-            .parse()
-            .ok()?;
         Some(Self {
             so_far: Replay::parse(text)?,
-            day,
+            day: value_of(text, "day")?.parse().ok()?,
+            // A file from before there were hints says nothing about them.
+            assisted: value_of(text, "assisted") == Some("1"),
         })
     }
 }
@@ -679,7 +696,8 @@ impl Keeper {
         let outcome = Outcome::of(game, crate::core::daily::day_of(when))?;
         let news = self.progress.record(&outcome);
         self.write("progress", &self.progress.format());
-        if let Some(p) = Picture::of(game, theme, when) {
+        let unaided = Some(game).filter(|g| !g.assisted);
+        if let Some(p) = unaided.and_then(|g| Picture::of(g, theme, when)) {
             if self.gallery.offer(p) {
                 self.write("gallery", &self.gallery.format());
             }
@@ -697,7 +715,7 @@ impl Keeper {
     pub fn replay(&self, d: Difficulty, day: u64) -> Option<&Replay> {
         self.replays[d.index()]
             .as_ref()
-            .filter(|_| d != Difficulty::Daily || self.progress.daily_day == Some(day))
+            .filter(|_| d != Difficulty::Daily || self.progress.best_today(day).is_some())
     }
 
     /// Keeps `game` to pick up later, if it's under way. `day` is the day it was begun on.
@@ -743,6 +761,7 @@ mod tests {
             time,
             bv: 30,
             day: 100,
+            assisted: false,
         }
     }
 
@@ -1184,6 +1203,66 @@ mod tests {
         k.finish(&won(Daily, 7), 0, when);
         assert!(k.replay(Daily, day).is_some());
         assert!(k.replay(Daily, day + 1).is_none());
+    }
+
+    #[test]
+    fn a_game_won_with_hints_counts_but_sets_no_records() {
+        let mut p = Progress::default();
+        let helped = |d, time| Outcome {
+            assisted: true,
+            ..outcome(d, true, time)
+        };
+        let news = p.record(&helped(Beginner, 5.0));
+        assert!(!news.best && news.unlocked == [1]);
+        let t = *p.tally(Beginner);
+        assert_eq!((t.games, t.wins, t.streak), (1, 1, 1));
+        assert_eq!(
+            (t.best_time, t.best_rate, t.average_time()),
+            (None, 0.0, Some(5.0))
+        );
+        // The first without is the first best time, slower or not.
+        let news = p.record(&outcome(Beginner, true, 60.0));
+        assert!(news.best && news.previous.is_none());
+
+        // The daily lake: cleared, with no time for today.
+        p.record(&helped(Daily, 50.0));
+        assert_eq!(
+            (p.daily_days, p.daily_day, p.best_today(100)),
+            (1, Some(100), None)
+        );
+        assert_eq!(Progress::parse(&p.format()), p);
+        assert!(p.record(&outcome(Daily, true, 80.0)).best);
+        assert_eq!((p.daily_days, p.best_today(100)), (1, Some(80.0)));
+
+        let mut k = Keeper::default();
+        let when = 1_800_000_000;
+        let day = crate::core::daily::day_of(when);
+        // Yesterday's daily lake left a replay, which today's with hints mustn't pass off as
+        // today's.
+        k.finish(&won(Daily, 3), 0, when - 86_400);
+        let mut g = won(Daily, 4);
+        g.assisted = true;
+        k.finish(&g, 0, when);
+        assert!(k.replay(Daily, day).is_none());
+        let mut g = won(Expert, 4);
+        g.assisted = true;
+        assert!(!k.finish(&g, 0, when).unwrap().best);
+        assert!(k.replay(Expert, day).is_none());
+        assert_eq!((k.gallery.0.len(), k.progress.tally(Expert).wins), (1, 1));
+    }
+
+    #[test]
+    fn a_kept_game_remembers_its_hints() {
+        let mut g = part_way(5);
+        let plain = Kept::of(&g, 1).unwrap();
+        assert!(!plain.game().unwrap().assisted);
+        g.apply(crate::core::Action::Hint);
+        let kept = Kept::parse(&Kept::of(&g, 1).unwrap().format()).unwrap();
+        assert!(kept.game().unwrap().assisted);
+        // One kept by 0.1.0 has no such line, and no hints.
+        let old = plain.format().replace("assisted=0\n", "");
+        assert!(!old.contains("assisted"));
+        assert_eq!(Kept::parse(&old), Some(plain));
     }
 
     #[test]

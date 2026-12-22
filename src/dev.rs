@@ -10,6 +10,7 @@
 //! - `FIRN_PAUSED=1` pauses before the shot.
 //! - `FIRN_DIFFICULTY=expert` starts on that board (see [`Difficulty::key`]), skipping the
 //!   title screen.
+//! - `FIRN_HINT=1` asks for a hint after the last move.
 //! - `FIRN_LOSE=1` makes the last move a step onto thin ice.
 //! - `FIRN_MENU=custom` opens that screen at the start (also `themes`, `stats`,
 //!   `stats-hard`, `stats-daily`, `gallery`).
@@ -18,7 +19,7 @@
 use macroquad::prelude::get_screen_data;
 
 use crate::core::solver::{Know, View};
-use crate::core::{Cell, Difficulty, Game, Phase};
+use crate::core::{Action, Cell, Difficulty, Game, Phase};
 
 pub struct Shot {
     path: String,
@@ -99,6 +100,9 @@ impl Shot {
                 step_on_a_mine(game);
             } else {
                 step(game);
+            }
+            if flag("FIRN_HINT") {
+                game.apply(Action::Hint);
             }
         }
         if flag("FIRN_PAUSED") && self.frame == 2 {

@@ -173,6 +173,7 @@ impl Audio {
             Event::Refused { .. } => self.play(Sfx::Refuse, 0.7),
             Event::Lost { .. } => self.play(Sfx::Crack, 0.95),
             Event::Won { .. } => self.play(Sfx::Win, 0.85),
+            Event::Hinted { .. } => self.play(Sfx::Question, 0.8),
             Event::Paused(_) => self.play(Sfx::Button, 0.6),
         }
     }

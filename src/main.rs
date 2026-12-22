@@ -164,6 +164,16 @@ impl App {
         let _ = self.save.store();
     }
 
+    /// Moves a zoomed-in lake so that `cell` is in the middle, if it can't be seen whole.
+    fn bring_into_sight(&mut self, cell: usize, cam: &Camera) {
+        let r = cam.cell_rect(cell);
+        let seen = |p: Vec2| cam.view.contains(p);
+        if cam.pannable() && !(seen(r.point()) && seen(r.point() + r.size())) {
+            let cols = self.game.spec.width;
+            self.zoom.centre = vec2((cell % cols) as f32 + 0.5, (cell / cols) as f32 + 0.5);
+        }
+    }
+
     /// Counts the game on screen, once: when it ends, or when it's left unfinished.
     fn count(&mut self) {
         if self.counted || self.watching.is_some() {
@@ -595,6 +605,9 @@ async fn main() {
         for e in app.game.take_events() {
             app.fx.handle(&e, &app.game);
             app.audio.handle(&e);
+            if let core::Event::Hinted { cell } = e {
+                app.bring_into_sight(cell, &cam);
+            }
             // A game being watched is seen and heard, not felt.
             if app.watching.is_none() {
                 app.haptics.handle(&e);
@@ -763,6 +776,9 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
     if keys.restart {
         app.again(l.tall);
         return;
+    }
+    if keys.hint || controls.tapped_in(l.hint) {
+        app.game.apply(Action::Hint);
     }
     if let Some([sweep, mark]) = l.mode_halves() {
         let to = if controls.tapped_in(sweep) {

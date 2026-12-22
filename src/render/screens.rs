@@ -7,8 +7,10 @@ use super::lake::snow_pad;
 use super::{
     bank, format_time, format_time_exact, pal, slab, sprig, Face, Renderer, Type, View, Weight,
 };
+use crate::camera::Camera;
 use crate::core::daily::format_day;
-use crate::core::{score, Difficulty, Game, Spec};
+use crate::core::hint::Hint;
+use crate::core::{score, Difficulty, Game, Phase, Spec};
 use crate::fx::Fx;
 use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
 use crate::theme::alpha;
@@ -28,6 +30,24 @@ const NAME: [&str; 5] = [
 /// `9 × 9, 10 mines`.
 fn describe(spec: Spec) -> String {
     format!("{} × {}, {} mines", spec.width, spec.height, spec.mines)
+}
+
+/// What a hint says under the lit cells.
+pub fn hint_line(h: &Hint) -> String {
+    let n = h.numbers.len();
+    let mines = |n: usize| match n {
+        1 => "the last mine".to_owned(),
+        n => format!("the last {n} mines"),
+    };
+    match (h.left, n) {
+        (Some(0), _) => "Safe: every mine is accounted for".to_owned(),
+        (Some(left), 0) => format!("Safe: {} can only be elsewhere", mines(left)),
+        (Some(left), 1) => format!("Safe: the lit number leaves no room for {}", mines(left)),
+        (Some(left), _) => format!("Safe: the lit numbers take up {}", mines(left)),
+        (None, 1) => "Safe: the lit number has all its mines".to_owned(),
+        (None, 2) => "Safe: the two lit numbers prove it".to_owned(),
+        (None, n) => format!("Safe: the {n} lit numbers prove it together"),
+    }
 }
 
 impl Renderer {
@@ -96,10 +116,19 @@ impl Renderer {
             self.figures(&left, h.x + icon * 1.05, base, big, p.ink);
             let w = self.figures_width(&time, big);
             // Centred between the counter and the pause button when there's room.
-            let cx = (h.x + l.pause.x) / 2.0;
+            let cx = if l.mode.is_some() {
+                (h.x + l.pause.x) / 2.0
+            } else {
+                // Show me is up here too, so there's less room: between the two of them.
+                let counter = h.x + icon * 1.05 + self.figures_width("99", big);
+                (counter + l.hint.x) / 2.0
+            };
             self.figures(&time, cx - w / 2.0, base, big, p.ink);
-            if let Some(best) = view.best {
-                let label = format!("best {}", format_time_exact(best));
+            let label = match view.best {
+                _ if game.assisted => Some("assisted".to_owned()),
+                best => best.map(|b| format!("best {}", format_time_exact(b))),
+            };
+            if let Some(label) = label {
                 let soft = alpha(p.ink, 0.75);
                 let y = base + ty.small * 1.15;
                 self.text_centered(&label, cx, y, ty.small, w * 1.6, Weight::Regular, soft);
@@ -131,6 +160,7 @@ impl Renderer {
             self.figures(&time, h.x, y, big, p.ink);
             y += ty.small * 1.5;
             let label = match view.best {
+                _ if game.assisted => "time · assisted".to_owned(),
                 Some(best) => format!("time · best {}", format_time_exact(best)),
                 None => "time".to_owned(),
             };
@@ -158,6 +188,7 @@ impl Renderer {
                     "Click a number  Sweep round it",
                     "Arrows, Space, F  The same",
                     "Wheel  Zoom",
+                    "H  Show me",
                     "Esc  Pause",
                 ]
             };
@@ -173,10 +204,67 @@ impl Renderer {
         }
         if !game.is_over() {
             self.pause_button(l, game.is_paused(), view);
+            // There's nothing to show before the first sweep.
+            let ready = game.phase == Phase::Ready || game.is_paused();
+            let face = if ready { Face::Bare } else { Face::Snow };
+            self.button(l.hint, "Show me", face, 1.0, l, view);
         }
         if let Some([sweep, mark]) = l.mode_halves() {
             self.mode_switch(l, sweep, mark, view);
         }
+    }
+
+    /// Why the lit cell is safe, across the top or the bottom of the lake, whichever hides less
+    /// of the proof.
+    pub(super) fn draw_hint_line(&self, game: &Game, l: &Layout, cam: &Camera) {
+        let Some(h) = game.hint() else {
+            return;
+        };
+        let p = pal();
+        let text = hint_line(h);
+        let size = Type::of(l).body;
+        let shown = cam.shown();
+        let w = (self.measure(&text, size, Weight::Bold) + l.unit * 2.0).min(l.lake.w);
+        let high = size * 2.0;
+        let at = |y: f32| Rect::new(shown.center().x - w / 2.0, y, w, high);
+        let (top, foot) = (
+            at(shown.y + l.unit * 0.4),
+            at(shown.bottom() - high - l.unit * 0.4),
+        );
+        // Where it hides less of what it's about; else away from the cell.
+        let hides = |r: Rect| {
+            let lit = h.numbers.iter().chain([&h.cell]);
+            lit.filter(|&&i| cam.cell_rect(i).overlaps(&r)).count()
+        };
+        let low = cam.cell_rect(h.cell).center().y > shown.center().y;
+        let r = match hides(top).cmp(&hides(foot)) {
+            std::cmp::Ordering::Less => top,
+            std::cmp::Ordering::Greater => foot,
+            std::cmp::Ordering::Equal if low => top,
+            std::cmp::Ordering::Equal => foot,
+        };
+        // Kept on the screen when the lake is narrower than the words.
+        let x = r.x.clamp(
+            l.unit * 0.4,
+            (l.width - r.w - l.unit * 0.4).max(l.unit * 0.4),
+        );
+        let r = Rect { x, ..r };
+        slab(
+            r,
+            l.unit * 0.5,
+            l.unit * 0.2,
+            p.lamp,
+            crate::theme::mix(p.lamp, p.on_lamp, 0.45),
+        );
+        self.text_centered(
+            &text,
+            r.center().x,
+            r.center().y + size * 0.34,
+            size,
+            r.w - l.unit,
+            Weight::Bold,
+            p.on_lamp,
+        );
     }
 
     /// A pad of snow with two bars drawn in it, or a play mark while paused.
@@ -435,10 +523,13 @@ impl Renderer {
         } else {
             "The ice gave way"
         };
-        let sub = match game.difficulty {
+        let mut sub = match game.difficulty {
             Difficulty::Daily => format!("Daily, {}", format_day(view.today)),
             d => format!("{}, {}", d.name(), describe(game.spec)),
         };
+        if game.assisted {
+            sub += " · assisted";
+        }
         self.heading(card, heading, Some(&sub), l);
         let bv = game.three_bv();
         let news = view.news.as_ref();
@@ -580,6 +671,29 @@ mod tests {
                 assert!(row[letter].contains('#'), "{row}");
             }
         }
+    }
+
+    #[test]
+    fn hints_say_what_proves_them() {
+        let h = |numbers: usize, left| {
+            hint_line(&Hint {
+                cell: 0,
+                numbers: (1..=numbers).collect(),
+                left,
+            })
+        };
+        assert_eq!(h(1, None), "Safe: the lit number has all its mines");
+        assert_eq!(h(2, None), "Safe: the two lit numbers prove it");
+        assert_eq!(h(4, None), "Safe: the 4 lit numbers prove it together");
+        assert_eq!(h(0, Some(0)), "Safe: every mine is accounted for");
+        assert_eq!(
+            h(1, Some(1)),
+            "Safe: the lit number leaves no room for the last mine"
+        );
+        assert_eq!(
+            h(3, Some(2)),
+            "Safe: the lit numbers take up the last 2 mines"
+        );
     }
 
     #[test]

@@ -120,6 +120,8 @@ pub struct Layout {
     pub lake: Rect,
     /// The pause button.
     pub pause: Rect,
+    /// The Show me button, for a hint.
+    pub hint: Rect,
     /// The Sweep / Mark switch, on touch screens.
     pub mode: Option<Rect>,
 }
@@ -147,12 +149,17 @@ impl Layout {
         let pause = Rect::new(hud.right() - p, hud.y + (hud_h - p) / 2.0, p, p);
         let gap = unit * 0.7;
         let mut bottom = h - m;
+        // Under the thumb, the switch with Show me beside it. Without a touch screen there's no
+        // switch, and Show me goes beside the pause button.
+        let hint_w = (unit * 5.6).max(tap);
+        let mut hint = Rect::new(pause.x - unit * 0.7 - hint_w, pause.y, hint_w, p);
         let mode = touch.then(|| {
             let mh = (unit * 3.6).max(tap);
-            let mw = (w - 2.0 * m).min(unit * 20.0);
-            let r = Rect::new((w - mw) / 2.0, h - unit * 1.2 - mh, mw, mh);
+            let row = (w - 2.0 * m).min(unit * 25.0);
+            let r = Rect::new((w - row) / 2.0, h - unit * 1.2 - mh, row, mh);
             bottom = r.y - gap;
-            r
+            hint = Rect::new(r.right() - hint_w, r.y, hint_w, mh);
+            Rect::new(r.x, r.y, row - hint_w - unit * 0.7, mh)
         });
         let lake_top = hud.bottom() + gap;
         let lake = Rect::new(m, lake_top, w - 2.0 * m, (bottom - lake_top).max(1.0));
@@ -165,6 +172,7 @@ impl Layout {
             hud,
             lake,
             pause,
+            hint,
             mode,
         }
     }
@@ -176,6 +184,8 @@ impl Layout {
         let hud = Rect::new(m, m, col, h - 2.0 * m);
         let p = (unit * 3.4).max(tap);
         let pause = Rect::new(hud.x, hud.bottom() - p, p, p);
+        let beside = pause.right() + unit * 0.7;
+        let hint = Rect::new(beside, pause.y, hud.right() - beside, p);
         let mode = touch.then(|| {
             let mh = (unit * 3.4).max(tap);
             Rect::new(hud.x, pause.y - unit - mh, col, mh)
@@ -191,6 +201,7 @@ impl Layout {
             hud,
             lake,
             pause,
+            hint,
             mode,
         }
     }
@@ -339,14 +350,17 @@ impl Layout {
     /// How many lines the results card has room for above its buttons.
     pub const RESULT_LINES: usize = 6;
 
+    /// The room the results card has above its buttons, in units: the heading and the lines.
+    const RESULTS_HEAD: f32 = 5.4 + Self::RESULT_LINES as f32 * 1.75;
+
     /// The results card.
     pub fn results_card(&self) -> Rect {
-        self.card(2.0, 4.6 + Self::RESULT_LINES as f32 * 1.75).0
+        self.card(2.0, Self::RESULTS_HEAD).0
     }
 
     pub fn results_buttons(&self) -> Vec<(ResultItem, Rect)> {
         use ResultItem::*;
-        let (card, bh) = self.card(2.0, 4.6 + Self::RESULT_LINES as f32 * 1.75);
+        let (card, bh) = self.card(2.0, Self::RESULTS_HEAD);
         self.rows_from_foot(card, bh, &[&[Again], &[Look, Title]])
     }
 
@@ -524,7 +538,13 @@ mod tests {
             assert!(inside(l.hud, l.pause), "{l:?}");
             if let Some(m) = l.mode {
                 assert!(!overlap(m, l.lake) && !overlap(m, l.pause), "{l:?}");
+                assert!(!overlap(m, l.hint), "{l:?}");
             }
+            assert!(inside(screen, l.hint), "{l:?}");
+            assert!(
+                !overlap(l.hint, l.lake) && !overlap(l.hint, l.pause),
+                "{l:?}"
+            );
         }
     }
 
@@ -557,6 +577,7 @@ mod tests {
             let l = Layout::new(w, h, touch, dp);
             let least = 48.0 * dp - 0.01;
             assert!(l.pause.w >= least && l.pause.h >= least, "{w}x{h}");
+            assert!(l.hint.w >= least && l.hint.h >= least, "{w}x{h}");
             let mut all: Vec<Rect> = l.title_buttons().into_iter().map(|b| b.1).collect();
             all.extend(l.pause_buttons(true).into_iter().map(|b| b.1));
             all.extend(l.results_buttons().into_iter().map(|b| b.1));

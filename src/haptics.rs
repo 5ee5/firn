@@ -25,6 +25,7 @@ pub fn buzz_for(event: &Event) -> Option<Buzz> {
         Event::Opened { .. }
         | Event::Unsatisfied { .. }
         | Event::Refused { .. }
+        | Event::Hinted { .. }
         | Event::Paused(_) => None,
     }
 }

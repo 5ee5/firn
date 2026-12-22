@@ -204,7 +204,7 @@ impl Fx {
                     self.planting.insert(cell, Timed::after(n as f32 * gap));
                 }
             }
-            Event::Paused(_) => {}
+            Event::Hinted { .. } | Event::Paused(_) => {}
         }
         if self.reduced {
             self.settle();

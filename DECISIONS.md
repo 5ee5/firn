@@ -282,3 +282,17 @@ came up.
     and a hard board couldn't be promised at every custom size.
 78. **The Stats page has tabs: Lakes, Hard and Daily.** Seven rows with a Watch button each
     don't fit a small phone at a finger's size. The other pages keep one view.
+79. **A hint always shows a safe cell,** never a certain mine. A safe cell is what moves the
+    game on, and every board here has one until it's cleared. Marks aren't taken as facts: the
+    proof comes from the numbers alone, so a wrong sprig can't mislead it, and the cell shown
+    may have a sprig on it.
+80. **The easiest hint first, with nothing to spare.** It looks for a proof from one or two
+    numbers near each other, then from more together, then from the mines left. Every number
+    lit is needed: take any away and the rest prove nothing. The search tries several cells and
+    keeps the shortest proof, not the shortest there could be; that would take too long.
+81. **A hint before the first sweep does nothing** and doesn't mark the game. There's nothing to
+    prove yet, and the first cell is safe anyway.
+82. **An assisted win counts for everything but speed:** games, wins, the average time, runs of
+    wins, themes and the days of the daily lake. Only the best time, the best 3BV a second, the
+    gallery and the replay need an unassisted game. The mark stays with a game that's put by and
+    carried on later.

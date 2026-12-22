@@ -7,6 +7,7 @@ pub mod field;
 pub mod game;
 pub mod generate;
 pub mod groups;
+pub mod hint;
 pub mod rng;
 pub mod score;
 pub mod solver;
