@@ -6,9 +6,13 @@
 //! here, so the rest of the game builds the same way for both.
 
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
-const APP_DIR: &str = "mines";
+const APP_DIR: &str = "firn";
+/// What it was called up to 0.1.0, when the program was still `mines`.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+const OLD_APP_DIR: &str = "mines";
 
 /// The folder for the game's files, or `None` when none can be found.
 #[cfg(not(target_os = "android"))]
@@ -26,9 +30,9 @@ pub fn data_dir() -> Option<PathBuf> {
 /// The desktop folder, with the environment lookup passed in so it can be
 /// tested.
 ///
-/// - `$XDG_DATA_HOME/mines` when that is an absolute path
-/// - otherwise `~/Library/Application Support/mines` on macOS,
-///   `%APPDATA%\mines` on Windows, `~/.local/share/mines` elsewhere
+/// - `$XDG_DATA_HOME/firn` when that is an absolute path
+/// - otherwise `~/Library/Application Support/firn` on macOS,
+///   `%APPDATA%\firn` on Windows, `~/.local/share/firn` elsewhere
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let non_empty = |key: &str| env(key).filter(|v| !v.is_empty());
@@ -45,15 +49,55 @@ pub fn data_dir_from(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(base.join(APP_DIR))
 }
 
-/// Whether the game is played with a finger: touches are read, a long press flags, and the
-/// Sweep / Mark switch and on-screen buttons are shown. Desktop plays with the mouse, even on
-/// a touch screen; `MINES_TOUCH=1` there makes the mouse stand in for a finger, to try the
-/// touch controls without a phone.
-pub fn is_touch_device() -> bool {
-    cfg!(target_os = "android") || std::env::var_os("MINES_TOUCH").is_some_and(|v| v != "0")
+/// Brings the records over from the folder the game used while it was called `mines`, the
+/// first time it starts under its new name. Failing isn't fatal: the game starts afresh, and
+/// the old folder is still there.
+#[cfg(not(target_os = "android"))]
+pub fn move_in() {
+    if let Some(dir) = data_dir() {
+        let _ = adopt(&dir.with_file_name(OLD_APP_DIR), &dir);
+    }
 }
 
-/// Whether the finger is really the mouse (`MINES_TOUCH` on a desktop).
+/// On Android the new name is a new app, which can't read the old one's files.
+#[cfg(target_os = "android")]
+pub fn move_in() {}
+
+/// Copies the save folder `old` to `new` if there's no `new` yet and `old` holds this game's
+/// saves. Returns whether it did. `old` is left as it was.
+///
+/// The copy is made beside `new` and renamed into place, so a copy cut short never passes for
+/// the whole thing: the next start tries again.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn adopt(old: &Path, new: &Path) -> io::Result<bool> {
+    // Another program could have a folder called `mines`. Ours has at least one of these.
+    let ours = ["save", "progress"].iter().any(|f| old.join(f).is_file());
+    if new.exists() || !ours {
+        return Ok(false);
+    }
+    let half = new.with_file_name(format!("{APP_DIR}.new"));
+    let _ = fs::remove_dir_all(&half);
+    fs::create_dir_all(&half)?;
+    for entry in fs::read_dir(old)? {
+        let entry = entry?;
+        // The saves are plain files, all in one folder.
+        if entry.path().is_file() {
+            fs::copy(entry.path(), half.join(entry.file_name()))?;
+        }
+    }
+    fs::rename(&half, new)?;
+    Ok(true)
+}
+
+/// Whether the game is played with a finger: touches are read, a long press flags, and the
+/// Sweep / Mark switch and on-screen buttons are shown. Desktop plays with the mouse, even on
+/// a touch screen; `FIRN_TOUCH=1` there makes the mouse stand in for a finger, to try the
+/// touch controls without a phone.
+pub fn is_touch_device() -> bool {
+    cfg!(target_os = "android") || std::env::var_os("FIRN_TOUCH").is_some_and(|v| v != "0")
+}
+
+/// Whether the finger is really the mouse (`FIRN_TOUCH` on a desktop).
 pub fn touch_is_pretended() -> bool {
     is_touch_device() && !cfg!(target_os = "android")
 }
@@ -64,15 +108,15 @@ pub fn touch_is_pretended() -> bool {
 ///
 /// On Android miniquad reports physical pixels, so this is the display
 /// density. On desktop macroquad already divides by the DPI scale, so it's 1, unless
-/// `MINES_TOUCH` gives a density to pretend to (`MINES_TOUCH=2.75` with
-/// `MINES_WINDOW=1080x2400` is a phone's screen, pixel for pixel).
+/// `FIRN_TOUCH` gives a density to pretend to (`FIRN_TOUCH=2.75` with
+/// `FIRN_WINDOW=1080x2400` is a phone's screen, pixel for pixel).
 #[cfg(not(target_os = "android"))]
 pub fn touch_px_per_dp() -> f32 {
     static DENSITY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *DENSITY.get_or_init(|| density_from(std::env::var("MINES_TOUCH").ok().as_deref()))
+    *DENSITY.get_or_init(|| density_from(std::env::var("FIRN_TOUCH").ok().as_deref()))
 }
 
-/// The density `MINES_TOUCH` asks for: its value if that's a sensible one, else 1.
+/// The density `FIRN_TOUCH` asks for: its value if that's a sensible one, else 1.
 #[cfg(any(not(target_os = "android"), test))]
 fn density_from(touch: Option<&str>) -> f32 {
     touch
@@ -388,7 +432,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mines_touch_may_give_a_density_to_pretend_to() {
+    fn firn_touch_may_give_a_density_to_pretend_to() {
         assert_eq!(density_from(None), 1.0);
         assert_eq!(density_from(Some("1")), 1.0);
         assert_eq!(density_from(Some("2.75")), 2.75);
@@ -406,10 +450,63 @@ mod tests {
         }
     }
 
+    /// An empty folder of the test's own.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("firn-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_old_save_folder_is_copied_over_once() {
+        let base = scratch("adopt");
+        let (old, new) = (base.join("mines"), base.join("firn"));
+        // Nothing to bring.
+        assert!(!adopt(&old, &new).unwrap() && !new.exists());
+        fs::create_dir(&old).unwrap();
+        for (name, text) in [
+            ("save", "music=0\n"),
+            ("progress", "beginner.games=4\nbeginner.wins=3\n"),
+            ("replay-beginner", "a replay"),
+            ("game", "a game"),
+        ] {
+            fs::write(old.join(name), text).unwrap();
+        }
+        // A copy that was cut short last time is started again.
+        fs::create_dir(base.join("firn.new")).unwrap();
+        fs::write(base.join("firn.new/half"), "").unwrap();
+        assert!(adopt(&old, &new).unwrap());
+        let mut names: Vec<_> = fs::read_dir(&new)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["game", "progress", "replay-beginner", "save"]);
+        assert_eq!(fs::read_to_string(new.join("save")).unwrap(), "music=0\n");
+        assert!(!base.join("firn.new").exists());
+        // The old folder stays, and what's played since isn't overwritten from it.
+        assert!(old.join("progress").is_file());
+        fs::write(new.join("save"), "music=1\n").unwrap();
+        assert!(!adopt(&old, &new).unwrap());
+        assert_eq!(fs::read_to_string(new.join("save")).unwrap(), "music=1\n");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn someone_elses_mines_folder_is_left_alone() {
+        let base = scratch("not-ours");
+        let (old, new) = (base.join("mines"), base.join("firn"));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("scores.db"), "").unwrap();
+        assert!(!adopt(&old, &new).unwrap() && !new.exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn xdg_data_home_wins_when_absolute() {
         let dir = data_dir_from(env(&[("XDG_DATA_HOME", "/data"), ("HOME", "/home/a")]));
-        assert_eq!(dir, Some(PathBuf::from("/data/mines")));
+        assert_eq!(dir, Some(PathBuf::from("/data/firn")));
     }
 
     #[cfg(target_os = "linux")]
@@ -417,7 +514,7 @@ mod tests {
     fn a_relative_or_empty_xdg_falls_back_to_home() {
         for xdg in ["data", ""] {
             let dir = data_dir_from(env(&[("XDG_DATA_HOME", xdg), ("HOME", "/home/a")]));
-            assert_eq!(dir, Some(PathBuf::from("/home/a/.local/share/mines")));
+            assert_eq!(dir, Some(PathBuf::from("/home/a/.local/share/firn")));
         }
     }
 

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Build target/android-artifacts/release/apk/mines.apk in Docker.
+# Build target/android-artifacts/release/apk/firn.apk in Docker.
 # Extra arguments go to `cargo quad-apk build --release`, e.g. --nosign.
 #
-# The debug signing key is kept in $MINES_ANDROID_KEYS (default
-# ~/.config/mines-android), so each build installs over the last one on a
+# The debug signing key is kept in $FIRN_ANDROID_KEYS (default
+# ~/.config/firn-android), so each build installs over the last one on a
 # phone. That's the same folder whether or not the script runs under sudo: under
 # sudo, ~ means the home of the user who ran sudo, not root's. Files the
 # container writes go back to the repo folder's owner.
@@ -31,7 +31,15 @@ else
     config="${XDG_CONFIG_HOME:-$home/.config}"
     me="$(id -u):$(id -g)"
 fi
-keys="${MINES_ANDROID_KEYS:-$config/mines-android}"
+# Up to 0.1.0 the key folder was mines-android. Bring its keys along, so builds are
+# still signed with them. The old folder is left as it is.
+old_keys="$config/mines-android"
+if [ -z "${FIRN_ANDROID_KEYS:-}" ] && [ ! -d "$config/firn-android" ] && [ -d "$old_keys" ]; then
+    (umask 077 && cp -Rp "$old_keys" "$config/firn-android")
+    chown -R "$me" "$config/firn-android"
+    echo "Copied the signing keys from $old_keys to $config/firn-android." >&2
+fi
+keys="${FIRN_ANDROID_KEYS:-$config/firn-android}"
 
 # Make the key folder (and ~/.config if it's missing) as that user's, not root's.
 for dir in "$config" "$keys"; do
@@ -41,11 +49,11 @@ for dir in "$config" "$keys"; do
     fi
 done
 
-docker build -t mines-apk android
+docker build -t firn-apk android
 docker run --rm \
     -v "$PWD":/root/src -v "$keys":/root/.android -w /root/src \
     -e OWNER="$owner" -e KEY_OWNER="$me" \
-    mines-apk \
+    firn-apk \
     sh -c 'cargo quad-apk build --release "$@"; s=$?
            chown -R "$OWNER" target; chown -R "$KEY_OWNER" /root/.android; exit $s' \
     sh "$@"

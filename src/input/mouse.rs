@@ -96,7 +96,7 @@ impl Mouse {
     }
 }
 
-/// The mouse standing in for a finger (`MINES_TOUCH` on a desktop): the left button down is
+/// The mouse standing in for a finger (`FIRN_TOUCH` on a desktop): the left button down is
 /// the finger on the glass, and the wheel is a pinch.
 #[derive(Default)]
 pub struct Finger {

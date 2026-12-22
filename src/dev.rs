@@ -1,18 +1,18 @@
 //! Development aids, all from the environment, so the look can be checked without a person at
 //! the screen:
 //!
-//! - `MINES_SCREENSHOT=shot.png` saves the window as a PNG after a moment and quits.
+//! - `FIRN_SCREENSHOT=shot.png` saves the window as a PNG after a moment and quits.
 //!   `shot.png:12` first plays 12 moves, the way the solver would, and `shot.png:12:5` takes
 //!   the shot 5 frames after the last one (40 by default). Each frame counts as a sixtieth
 //!   of a second, so `shot.png:12:6` is a tenth of a second into the last move's motion.
-//! - `MINES_SEED=123` fixes the first board's seed.
-//! - `MINES_WINDOW=540x1100` sets the window's size.
-//! - `MINES_PAUSED=1` pauses before the shot.
-//! - `MINES_DIFFICULTY=expert` starts on that board (see [`Difficulty::key`]), skipping the
+//! - `FIRN_SEED=123` fixes the first board's seed.
+//! - `FIRN_WINDOW=540x1100` sets the window's size.
+//! - `FIRN_PAUSED=1` pauses before the shot.
+//! - `FIRN_DIFFICULTY=expert` starts on that board (see [`Difficulty::key`]), skipping the
 //!   title screen.
-//! - `MINES_LOSE=1` makes the last move a step onto thin ice.
-//! - `MINES_MENU=custom` opens that screen at the start (also `themes`, `stats`, `gallery`).
-//! - `MINES_THEME=3` shows the game in that theme, unlocked or not.
+//! - `FIRN_LOSE=1` makes the last move a step onto thin ice.
+//! - `FIRN_MENU=custom` opens that screen at the start (also `themes`, `stats`, `gallery`).
+//! - `FIRN_THEME=3` shows the game in that theme, unlocked or not.
 
 use macroquad::prelude::get_screen_data;
 
@@ -36,7 +36,7 @@ fn flag(name: &str) -> bool {
 
 impl Shot {
     pub fn from_env() -> Option<Self> {
-        let v = std::env::var("MINES_SCREENSHOT").ok()?;
+        let v = std::env::var("FIRN_SCREENSHOT").ok()?;
         let mut parts = v.split(':');
         let path = parts.next()?.to_owned();
         let mut num = |d| parts.next().and_then(|n| n.parse().ok()).unwrap_or(d);
@@ -51,27 +51,27 @@ impl Shot {
     }
 
     pub fn window() -> Option<(i32, i32)> {
-        let v = std::env::var("MINES_WINDOW").ok()?;
+        let v = std::env::var("FIRN_WINDOW").ok()?;
         let (w, h) = v.split_once('x')?;
         Some((w.parse().ok()?, h.parse().ok()?))
     }
 
     pub fn seed() -> Option<u64> {
-        std::env::var("MINES_SEED").ok()?.parse().ok()
+        std::env::var("FIRN_SEED").ok()?.parse().ok()
     }
 
     pub fn difficulty() -> Option<Difficulty> {
-        Difficulty::from_key(&std::env::var("MINES_DIFFICULTY").ok()?)
+        Difficulty::from_key(&std::env::var("FIRN_DIFFICULTY").ok()?)
     }
 
-    /// `MINES_MENU`: a screen to open at the start.
+    /// `FIRN_MENU`: a screen to open at the start.
     pub fn menu() -> Option<String> {
-        std::env::var("MINES_MENU").ok()
+        std::env::var("FIRN_MENU").ok()
     }
 
-    /// `MINES_THEME`: a theme to show the game in.
+    /// `FIRN_THEME`: a theme to show the game in.
     pub fn theme() -> Option<usize> {
-        std::env::var("MINES_THEME").ok()?.parse().ok()
+        std::env::var("FIRN_THEME").ok()?.parse().ok()
     }
 
     /// Whether there are moves to show, so the title screen should be skipped.
@@ -94,13 +94,13 @@ impl Shot {
                 }
             }
         } else if self.frame == SETTLE && self.moves > 0 {
-            if flag("MINES_LOSE") {
+            if flag("FIRN_LOSE") {
                 step_on_a_mine(game);
             } else {
                 step(game);
             }
         }
-        if flag("MINES_PAUSED") && self.frame == 2 {
+        if flag("FIRN_PAUSED") && self.frame == 2 {
             game.toggle_pause();
         }
     }

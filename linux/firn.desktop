@@ -4,9 +4,9 @@ Name=Firn
 GenericName=Minesweeper
 Comment=Sweep the snow off a frozen lake and mark the thin ice, with no guessing
 # install.sh replaces this with the full path to the installed game.
-Exec=mines
-Icon=mines
+Exec=firn
+Icon=firn
 Terminal=false
 Categories=Game;LogicGame;
 Keywords=minesweeper;mines;puzzle;logic;lake;
-StartupWMClass=mines
+StartupWMClass=firn

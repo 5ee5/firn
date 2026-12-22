@@ -10,7 +10,8 @@ came up.
    a mine is thin ice. The reasoning, and what was turned down, is in `docs/DESIGN.md`.
 2. **The program is still called `mines`.** The repo, the binary, the save folder, the Android
    package (`rust.mines`) and the `MINES_*` variables all use it, as the brief's hook names do.
-   "Firn" is what the title screen, the window and the menu entry say.
+   "Firn" is what the title screen, the window and the menu entry say. (Until decision 69:
+   everything is `firn` now, and the entries below use the new names.)
 3. **The font is Barlow** (SemiBold and Medium, OFL). Tessera's Alegreya Sans belongs to its
    mosaics; Barlow comes from road signs and has open, hard-to-confuse figures.
 4. **Commits are authored as `e5 <e5@5ee5.dev>`,** the machine's git identity, approved once for
@@ -97,8 +98,8 @@ came up.
     so Beginner isn't a wall of huge squares on a big screen.
 32. **Cracks run under the numbers.** Losing mustn't cost the board its readability: the
     numbers are drawn over the cracks, the holes over everything.
-33. **Extra dev hooks beyond Tessera's four:** `MINES_DIFFICULTY`, `MINES_MENU`, `MINES_LOSE`
-    and `MINES_TOUCH` (see `src/dev.rs`). The moves a screenshot plays are the solver's own, so
+33. **Extra dev hooks beyond Tessera's four:** `FIRN_DIFFICULTY`, `FIRN_MENU`, `FIRN_LOSE`
+    and `FIRN_TOUCH` (see `src/dev.rs`). The moves a screenshot plays are the solver's own, so
     a shot of move 30 is a real position.
 34. **Gallery, Themes and Stats are on the title screen but dimmed** until phase 5 gives them
     something to show.
@@ -128,9 +129,9 @@ came up.
     comfortable tap** (about 34 dp). Beginner fits; Intermediate and Expert start zoomed in,
     over the middle or, on the daily lake, over the marked cell.
 42. **Leaving the app mid-game pauses it,** so the clock doesn't run in a pocket.
-43. **`MINES_TOUCH=1` on a desktop makes the mouse a finger** (hold to mark, drag to pan, wheel
-    to pinch), and `MINES_TOUCH=2.75` also pretends to that screen density, so with
-    `MINES_WINDOW=1080x2400` a screenshot is a phone's screen pixel for pixel.
+43. **`FIRN_TOUCH=1` on a desktop makes the mouse a finger** (hold to mark, drag to pan, wheel
+    to pinch), and `FIRN_TOUCH=2.75` also pretends to that screen density, so with
+    `FIRN_WINDOW=1080x2400` a screenshot is a phone's screen pixel for pixel.
 
 ## Phase 5
 
@@ -143,7 +144,7 @@ came up.
     a 5 × 5 with one mine would unlock everything.
 46. **Themes are earned by clearing lakes, in a fixed order of effort:** one lake, five, an
     Intermediate, three daily lakes, three in a row, an Expert, forty. A daily lake counts as
-    an Intermediate (it is one). Progress toward each shows on its tile. `MINES_THEME=n` shows
+    an Intermediate (it is one). Progress toward each shows on its tile. `FIRN_THEME=n` shows
     any theme without unlocking it.
 47. **The daily lake can be played again the same day;** the best time kept for it is today's
     own, and it starts afresh tomorrow. Only the first clear of a day counts toward the
@@ -171,7 +172,7 @@ came up.
     and a shaking board is hard to read.
 53. **Reduced motion keeps every change and drops the movement:** things appear in place. It
     starts from Android's "Remove animations", can be switched on the pause screen (or with
-    V), and `MINES_REDUCED_MOTION=1` or `=0` overrides both for one run.
+    V), and `FIRN_REDUCED_MOTION=1` or `=0` overrides both for one run.
 54. **Sounds are made when the game starts, from sines, noise and plucked strings:** a broom
     stroke with the ice singing under it for a sweep (longer and lower for a wide opening), a
     crunch and a wooden knock for a sprig, a dull thud for a refusal, a crack and a long low
@@ -185,7 +186,7 @@ came up.
 56. **Good news waits for the results card:** the bell for a best time and the one for a new
     theme sound as the card comes up, not on the last sweep, where the win's own sound is.
 57. **A screenshot's frames are each a sixtieth of a second,** however fast they really go
-    by, so `MINES_SCREENSHOT=shot.png:12:6` always shows the same moment of the same motion.
+    by, so `FIRN_SCREENSHOT=shot.png:12:6` always shows the same moment of the same motion.
     Between its moves the screenshot player lets 1.3 seconds of game time pass, so the clock,
     the stats and the gallery have something to show.
 
@@ -210,12 +211,12 @@ came up.
     twentieth of a second so a slow frame doesn't make things jump, but the game's clock
     takes the frame's real length (up to a second): otherwise a slow phone would give
     flattering times. Also found on the emulator, where the clock ran at a third of the speed.
-62. **The window's class is `mines`,** the name in `linux/mines.desktop`, so the desktop
+62. **The window's class is `firn`,** the name in `linux/firn.desktop`, so the desktop
     shows the installed icon for the running game. The icon is the launcher's SVG, used as
     it is.
 63. **The Android build is Tessera's, changed only in names:** `android/Dockerfile`,
-    `android/build-apk.sh` with `MINES_ANDROID_KEYS` and `~/.config/mines-android`, package
-    `rust.mines`, label "Firn", SDK 31, portrait, fullscreen, armv7 and arm64.
+    `android/build-apk.sh` with `FIRN_ANDROID_KEYS` and `~/.config/firn-android`, package
+    `rust.firn`, label "Firn", SDK 31, portrait, fullscreen, armv7 and arm64.
 
 ## The first release
 
@@ -240,6 +241,28 @@ came up.
     clippy with warnings as errors, and the tests, on every push. The APK isn't built there:
     its signing key shouldn't leave the owner's machine.
 68. **The README's screenshots are taken with the game's own screenshot hook,** so they can
-    be retaken exactly after a change (`MINES_SCREENSHOT`, `MINES_SEED`, `MINES_THEME`,
-    `MINES_TOUCH`). They're the only image files in the repo besides the launcher icon; the
+    be retaken exactly after a change (`FIRN_SCREENSHOT`, `FIRN_SEED`, `FIRN_THEME`,
+    `FIRN_TOUCH`). They're the only image files in the repo besides the launcher icon; the
     game itself still draws everything in code.
+
+## The second round
+
+69. **Everything is called `firn` now,** not only the title: the crate and the binary, the
+    Android package, the APK, the key folder, the variables and the save folder. The only
+    `mines` left are the thing you sweep for, a keyword in the menu entry so a search finds it,
+    and the code that looks for what the old name left behind.
+70. **The old save folder is copied, not moved, and only if it's ours.** `mines` is a name
+    another program could use, so the folder must hold a `save` or a `progress` file. It's
+    copied beside the new one and renamed into place, so a copy cut short can't pass for the
+    whole. The old folder stays: an older build can still be run, and deleting someone's only
+    other copy of their records isn't the game's business.
+71. **The signing keys come along the same way.** `build-apk.sh` and `sign-apk.sh` copy
+    `~/.config/mines-android` to `~/.config/firn-android` if only the old one exists.
+    Otherwise the first `sign-apk.sh` after the rename would quietly have made a new release key.
+    The old folder is left alone.
+72. **On Android nothing can be carried over.** A new package name is a new app to Android, and
+    one app can't read another's private files. The old one has to be uninstalled by hand; it
+    would otherwise sit beside the new one under the same name. `version_code` goes up to 2 all
+    the same, so the numbers never run backwards.
+73. **`linux/install.sh` clears away what the old name installed,** if the `mines.desktop` it
+    finds is Firn's.

@@ -91,7 +91,7 @@ struct Fingers {
     /// until it reads them.
     subscriber: usize,
     log: TouchLog,
-    /// No touch screen, but `MINES_TOUCH`: the left mouse button is the one finger.
+    /// No touch screen, but `FIRN_TOUCH`: the left mouse button is the one finger.
     stand_in: Option<mouse::Finger>,
 }
 

@@ -4,28 +4,36 @@
 # release package it installs the game that came in it; from a checkout it
 # builds it first.
 # `linux/install.sh --uninstall` removes all three; your records and
-# settings in ~/.local/share/mines stay.
+# settings in ~/.local/share/firn stay.
+# Up to 0.1.0 the program was called `mines`: what that version installed is
+# removed, either way.
 set -eu
 cd "$(dirname "$0")/.."
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-bin="$HOME/.local/bin/mines"
-icon="$data/icons/hicolor/scalable/apps/mines.svg"
-entry="$data/applications/mines.desktop"
+bin="$HOME/.local/bin/firn"
+icon="$data/icons/hicolor/scalable/apps/firn.svg"
+entry="$data/applications/firn.desktop"
+
+# The old name's files, only if its menu entry is this game's and not another's.
+old="$data/applications/mines.desktop"
+if grep -qx "Name=Firn" "$old" 2>/dev/null; then
+    rm -f "$old" "$HOME/.local/bin/mines" "$data/icons/hicolor/scalable/apps/mines.svg"
+fi
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$bin" "$icon" "$entry"
 else
     # A release package comes with the game already built; a checkout builds it.
-    if [ -x mines ]; then
-        built=mines
+    if [ -x firn ]; then
+        built=firn
     else
         cargo build --release
-        built=target/release/mines
+        built=target/release/firn
     fi
     install -Dm755 "$built" "$bin"
     install -Dm644 android/icon.svg "$icon"
     mkdir -p "$(dirname "$entry")"
-    sed "s|^Exec=.*|Exec=$bin|" linux/mines.desktop > "$entry"
+    sed "s|^Exec=.*|Exec=$bin|" linux/firn.desktop > "$entry"
     chmod 644 "$entry"
 fi
 

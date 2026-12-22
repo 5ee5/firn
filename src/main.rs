@@ -44,8 +44,8 @@ fn window_conf() -> Conf {
         window_resizable: true,
         platform: Platform {
             linux_backend: LinuxBackend::X11WithWaylandFallback,
-            // What linux/mines.desktop names, so the desktop gives the window its icon.
-            linux_wm_class: "mines",
+            // What linux/firn.desktop names, so the desktop gives the window its icon.
+            linux_wm_class: "firn",
             ..Default::default()
         },
         ..Default::default()
@@ -113,7 +113,7 @@ struct App {
     /// The Sweep / Mark switch is on Mark.
     marking: bool,
     title_time: f32,
-    /// The seed for the next board, if one is waiting: the first board's, from `MINES_SEED`.
+    /// The seed for the next board, if one is waiting: the first board's, from `FIRN_SEED`.
     seed: Option<u64>,
     /// The day the daily board on screen is for.
     day: u64,
@@ -348,9 +348,10 @@ async fn main() {
         regular: load_ttf_font_from_bytes(REGULAR_FONT).ok(),
     });
     let touch = platform::is_touch_device();
+    platform::move_in();
     let mut save = Save::load(Save::new(platform::reduced_motion_default()));
-    // MINES_REDUCED_MOTION=1 or 0 overrides the setting for this run.
-    if let Some(v) = std::env::var_os("MINES_REDUCED_MOTION") {
+    // FIRN_REDUCED_MOTION=1 or 0 overrides the setting for this run.
+    if let Some(v) = std::env::var_os("FIRN_REDUCED_MOTION") {
         save.reduced_motion = v != "0";
     }
     let keeper = Keeper::load();

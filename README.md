@@ -91,7 +91,7 @@ Ready-made builds for Android and Linux are on the
 - **3BV** is the fewest clicks a board can be cleared in with no marks; 3BV a second is how
   fast you cleared it by that measure, so times on easy and hard boards can be compared.
 - **Reduced motion** makes every change instant. It's on the pause screen (or V), and
-  `MINES_REDUCED_MOTION=1` (or `0`) overrides it for one run. On Android it starts on when the
+  `FIRN_REDUCED_MOTION=1` (or `0`) overrides it for one run. On Android it starts on when the
   system's "Remove animations" is on.
 - **Vibration on Android:** a tick when a sprig goes in or comes out (the long press says
   it has marked while your finger is still down), a firm click for a cleared lake and a double
@@ -112,7 +112,7 @@ This needs a Rust toolchain, OpenGL, X11 (it falls back to Wayland) and ALSA for
 `cargo test` runs the unit tests, and `cargo clippy --all-targets` should be clean.
 
 To put Firn in your Linux program list, run `./linux/install.sh`. It builds the game into
-`~/.local/bin/mines` and adds its icon and a menu entry for your user, with no root needed.
+`~/.local/bin/firn` and adds its icon and a menu entry for your user, with no root needed.
 Run it again after pulling to update, or with `--uninstall` to remove it. Your records and
 settings stay either way.
 
@@ -126,10 +126,14 @@ it runs on any system with glibc 2.34 (2021) or newer, not only on ones as new a
 Firn builds into an APK with [cargo-quad-apk](https://github.com/not-fl3/cargo-quad-apk).
 The settings are in `[package.metadata.android]` in `Cargo.toml`:
 
-- the package is `rust.mines`, shown as "Firn";
+- the package is `rust.firn`, shown as "Firn" (see below if you had 0.1.0);
 - it targets Android SDK 31;
 - it runs fullscreen in portrait;
 - it builds for 32- and 64-bit ARM.
+
+**If you installed 0.1.0, uninstall it once.** Its package was `rust.mines`. Android takes the
+new name for a different app, so this one doesn't install over the old one but beside it, and
+can't read its records. Updates from now on install over each other as usual.
 
 Edges are antialiased where the phone's GPU offers it and plain where it doesn't (the
 emulator's software renderer, for one).
@@ -147,9 +151,10 @@ and compiles everything; later runs are quick.
 
 The script also:
 
-- **keeps the debug signing key in `~/.config/mines-android`**, so each build installs over
-  the last one. Set `MINES_ANDROID_KEYS` to move it. Under `sudo`, `~` still means your home,
-  not root's, so the key stays in the same place either way.
+- **keeps the debug signing key in `~/.config/firn-android`**, so each build installs over
+  the last one. Set `FIRN_ANDROID_KEYS` to move it. Under `sudo`, `~` still means your home,
+  not root's, so the key stays in the same place either way. Keys kept under the old name, in
+  `~/.config/mines-android`, are copied over the first time.
 - **gives the build files back to the repo folder's owner.** It reads the owner with `ls -n`,
   which works on Linux, BSD and macOS alike.
 
@@ -157,8 +162,8 @@ The APK lands in `target/android-artifacts/release/apk/`. With USB debugging on,
 update it and read its log:
 
 ```bash
-adb install -r target/android-artifacts/release/apk/mines.apk
-adb logcat --pid=$(adb shell pidof -s rust.mines)
+adb install -r target/android-artifacts/release/apk/firn.apk
+adb logcat --pid=$(adb shell pidof -s rust.firn)
 ```
 
 ### Signing
@@ -173,9 +178,9 @@ giving to anyone else. For that, sign with a key of your own:
 It builds the APK unsigned, then aligns, signs and checks it with the tools in the image,
 and leaves `target/android-artifacts/release/apk/firn-VERSION.apk`.
 
-- **The key is `~/.config/mines-android/release.keystore`** (set `MINES_KEYSTORE` to keep it
+- **The key is `~/.config/firn-android/release.keystore`** (set `FIRN_KEYSTORE` to keep it
   elsewhere). The first run makes it and asks you to choose a password; later runs ask for
-  that password. `MINES_KEYSTORE_PASSWORD` gives it without the prompt, for scripts.
+  that password. `FIRN_KEYSTORE_PASSWORD` gives it without the prompt, for scripts.
 - **Keep the keystore and its password safe, with a copy somewhere else.** They can't be
   made again.
 
@@ -240,10 +245,14 @@ app pauses the game.
 ## Saves
 
 The settings (sound, music, reduced motion, vibration, question marks, the last board played
-and the custom board's size) are stored as `key=value` lines in `$XDG_DATA_HOME/mines/save`.
-The default is `~/.local/share/mines/save`. On macOS it's
-`~/Library/Application Support/mines`, and on Windows it's `%APPDATA%\mines`. On Android
+and the custom board's size) are stored as `key=value` lines in `$XDG_DATA_HOME/firn/save`.
+The default is `~/.local/share/firn/save`. On macOS it's
+`~/Library/Application Support/firn`, and on Windows it's `%APPDATA%\firn`. On Android
 it's in the app's private storage, so uninstalling removes it.
+
+Up to 0.1.0 the program was called `mines`, and so was this folder. On the desktop, the first
+start that finds a `mines` folder and no `firn` one copies it over, so your records come along.
+The old folder is left where it is.
 
 Beside it, also as plain text: `progress` (the stats for each kind of board, the daily
 lake's best time and the theme chosen), `gallery` (one line per lake) and `replay-beginner`,
@@ -267,20 +276,20 @@ SIL Open Font License 1.1, which allows embedding. The license and notes are in
 
 ## Development
 
-- `MINES_SEED=123` fixes the first board's seed; each board after it follows from the one
+- `FIRN_SEED=123` fixes the first board's seed; each board after it follows from the one
   before, so a whole session replays from its first seed.
-- `MINES_SCREENSHOT=shot.png` saves a frame and quits. `shot.png:12` first plays 12 moves the
+- `FIRN_SCREENSHOT=shot.png` saves a frame and quits. `shot.png:12` first plays 12 moves the
   way the solver would, and `shot.png:12:5` takes the frame 5 frames after the last. Each
   frame counts as a sixtieth of a second, so the same shot always shows the same moment.
-- `MINES_WINDOW=540x1100` sets the window size, to check the tall layout.
-- `MINES_PAUSED=1` pauses before the shot.
-- `MINES_DIFFICULTY=expert` starts on that board (`beginner`, `intermediate`, `expert`,
-  `custom`, `daily`), and `MINES_MENU=themes` on that page (`custom`, `themes`, `stats`,
+- `FIRN_WINDOW=540x1100` sets the window size, to check the tall layout.
+- `FIRN_PAUSED=1` pauses before the shot.
+- `FIRN_DIFFICULTY=expert` starts on that board (`beginner`, `intermediate`, `expert`,
+  `custom`, `daily`), and `FIRN_MENU=themes` on that page (`custom`, `themes`, `stats`,
   `gallery`).
-- `MINES_LOSE=1` makes the shot's last move a step onto thin ice.
-- `MINES_THEME=6` shows the game in that theme (0 to 7), unlocked or not.
-- `MINES_TOUCH=1` makes the mouse a finger: hold to mark, drag to pan, the wheel to pinch.
-  `MINES_TOUCH=2.75` also pretends to that screen density, so with `MINES_WINDOW=1080x2400`
+- `FIRN_LOSE=1` makes the shot's last move a step onto thin ice.
+- `FIRN_THEME=6` shows the game in that theme (0 to 7), unlocked or not.
+- `FIRN_TOUCH=1` makes the mouse a finger: hold to mark, drag to pan, the wheel to pinch.
+  `FIRN_TOUCH=2.75` also pretends to that screen density, so with `FIRN_WINDOW=1080x2400`
   a screenshot is a phone's screen pixel for pixel.
 - `SFX_DUMP_DIR=/some/dir cargo test --release dump_ -- --ignored` writes every sound effect
   and music stem as a `.wav` to listen to.
@@ -326,7 +335,7 @@ Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt
   Android.
 - `src/dev.rs`: the screenshot and seed hooks above.
 - `assets/fonts/`: the bundled Barlow and its license.
-- `linux/`: the menu entry (`mines.desktop`), `install.sh`, and `package.sh` for the release
+- `linux/`: the menu entry (`firn.desktop`), `install.sh`, and `package.sh` for the release
   package.
 - `android/`: the launcher icon (`icon.svg`, rendered into `res/`), the build image
   (`Dockerfile`), `build-apk.sh`, and `sign-apk.sh` for a release.

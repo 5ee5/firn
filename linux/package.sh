@@ -29,9 +29,9 @@ docker run --rm \
 stage="target/package/$name"
 rm -rf "$stage"
 mkdir -p "$stage/linux" "$stage/android" "$stage/assets/fonts"
-install -m755 target/package/release/mines "$stage/mines"
+install -m755 target/package/release/firn "$stage/firn"
 install -m755 linux/install.sh "$stage/linux/install.sh"
-install -m644 linux/mines.desktop "$stage/linux/mines.desktop"
+install -m644 linux/firn.desktop "$stage/linux/firn.desktop"
 install -m644 android/icon.svg "$stage/android/icon.svg"
 install -m644 README.md LICENSE "$stage/"
 # The fonts are built into the game, so their license goes with it.

@@ -25,7 +25,7 @@ It fits the rules without forcing them:
 | Winning | The lake is open: a skater's line loops across it |
 
 The name is **Firn**: old snow that has lasted. The program, its folder and its variables are
-called `mines`, which is what people will look for.
+called `firn` too.
 
 ## Tokens
 These are the **First Light** theme, where everyone starts.

@@ -4,14 +4,14 @@
 # fine for your own phone and nothing else.) Extra arguments go to
 # `cargo quad-apk build --release`.
 #
-# The key is $MINES_KEYSTORE (default ~/.config/mines-android/release.keystore).
+# The key is $FIRN_KEYSTORE (default ~/.config/firn-android/release.keystore).
 # The first run makes it and asks for a password to protect it; later runs ask
 # for that password. Keep the file and the password safe, and keep a copy
 # somewhere else: Android only installs an update over an app signed with the
 # same key, so without them nobody can update, only uninstall and lose their
 # records.
 #
-# For scripts, MINES_KEYSTORE_PASSWORD gives the password in place of the prompt.
+# For scripts, FIRN_KEYSTORE_PASSWORD gives the password in place of the prompt.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -35,7 +35,15 @@ else
     config="${XDG_CONFIG_HOME:-$home/.config}"
     me="$(id -u):$(id -g)"
 fi
-keystore="${MINES_KEYSTORE:-$config/mines-android/release.keystore}"
+# Up to 0.1.0 the key folder was mines-android. Bring its keys along, so builds are
+# still signed with them. The old folder is left as it is.
+old_keys="$config/mines-android"
+if [ -z "${FIRN_KEYSTORE:-}${FIRN_ANDROID_KEYS:-}" ] && [ ! -d "$config/firn-android" ] && [ -d "$old_keys" ]; then
+    (umask 077 && cp -Rp "$old_keys" "$config/firn-android")
+    chown -R "$me" "$config/firn-android"
+    echo "Copied the signing keys from $old_keys to $config/firn-android." >&2
+fi
+keystore="${FIRN_KEYSTORE:-$config/firn-android/release.keystore}"
 case "$keystore" in
     /*) ;;
     *) keystore="$PWD/$keystore" ;;
@@ -54,7 +62,7 @@ ask() {
     echo >&2
     printf '%s' "$answer"
 }
-password="${MINES_KEYSTORE_PASSWORD:-}"
+password="${FIRN_KEYSTORE_PASSWORD:-}"
 if [ -z "$password" ]; then
     if [ -f "$keystore" ]; then
         password=$(ask "Password for $keystore: ")
@@ -86,7 +94,7 @@ KEYSTORE_PASSWORD="$password" docker run --rm \
     -v "$PWD":/root/src -v "$keys":/keys -w /root/src \
     -e KEYSTORE_PASSWORD -e OWNER="$owner" -e KEY_OWNER="$me" \
     -e KEYSTORE="/keys/$name" -e OUT="$out" -e VERSION="$version" \
-    mines-apk \
+    firn-apk \
     sh -c 'set -e
            PATH="$PATH:$(ls -d /opt/android-sdk-linux/build-tools/* | tail -n 1)"
            if [ ! -f "$KEYSTORE" ]; then
@@ -96,10 +104,10 @@ KEYSTORE_PASSWORD="$password" docker run --rm \
                chown "$KEY_OWNER" "$KEYSTORE"
                chmod 600 "$KEYSTORE"
            fi
-           zipalign -f -p 4 "$OUT/mines.apk" "$OUT/aligned.apk"
+           zipalign -f -p 4 "$OUT/firn.apk" "$OUT/aligned.apk"
            apksigner sign --ks "$KEYSTORE" --ks-key-alias firn \
                --ks-pass env:KEYSTORE_PASSWORD --out "$OUT/firn-$VERSION.apk" "$OUT/aligned.apk"
-           rm -f "$OUT/aligned.apk" "$OUT/mines.apk"
+           rm -f "$OUT/aligned.apk" "$OUT/firn.apk"
            apksigner verify --print-certs "$OUT/firn-$VERSION.apk" | head -n 2
            chown -R "$OWNER" target'
 
