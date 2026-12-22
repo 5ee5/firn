@@ -105,6 +105,13 @@ pub struct View {
     pub title_time: f32,
     /// The tab the stats page is on.
     pub stats_tab: StatsTab,
+    /// How many months back its calendar shows.
+    pub months_back: u32,
+    /// Days in a row with the daily lake cleared, the most there have been, and whether
+    /// today's is.
+    pub daily_streak: u32,
+    pub longest_daily: u32,
+    pub daily_done: bool,
     pub muted: bool,
     pub music: bool,
     pub reduced: bool,

@@ -33,6 +33,17 @@ fn describe(spec: Spec) -> String {
     format!("{} × {}, {} mines", spec.width, spec.height, spec.mines)
 }
 
+/// The line on the title's daily button: the day, and the run of days cleared.
+pub fn daily_line(today: u64, streak: u32, done: bool) -> String {
+    let day = format_day(today);
+    let days = |n: u32| if n == 1 { "day" } else { "days" };
+    match (streak, done) {
+        (0, _) => format!("{day}, one for everyone"),
+        (n, true) => format!("Cleared, {n} {} in a row", days(n)),
+        (n, false) => format!("{day}, {n} {} in a row", days(n)),
+    }
+}
+
 /// What a hint says under the lit cells.
 pub fn hint_line(h: &Hint) -> String {
     let n = h.numbers.len();
@@ -393,7 +404,7 @@ impl Renderer {
                     self.button_two(r, "Custom", &describe(view.custom), face, 1.0, l, view)
                 }
                 (TitleItem::Daily, _) => {
-                    let sub = format!("{}, one for everyone", format_day(view.today));
+                    let sub = daily_line(view.today, view.daily_streak, view.daily_done);
                     self.button_two(r, "Daily", &sub, face, 1.0, l, view)
                 }
                 (TitleItem::Code, _) => {
@@ -636,6 +647,15 @@ impl Renderer {
         if let Some(best) = best {
             rows.insert(1, ("Best", best));
         }
+        if game.difficulty == Difficulty::Daily && view.daily_streak > 0 {
+            let days = view.daily_streak;
+            let text = match view.longest_daily {
+                most if most > days => format!("{days} · at most {most}"),
+                most if most > 1 => format!("{days}, the most yet"),
+                _ => days.to_string(),
+            };
+            rows.push(("Days in a row", text));
+        }
         let code = Code::of(game);
         if let Some(code) = &code {
             rows.push(("Code", code.to_string()));
@@ -776,6 +796,13 @@ mod tests {
             h(3, Some(2)),
             "Safe: the lit numbers take up the last 2 mines"
         );
+    }
+
+    #[test]
+    fn the_daily_button_says_how_many_days_in_a_row() {
+        assert_eq!(daily_line(20_809, 0, false), "22 Dec, one for everyone");
+        assert_eq!(daily_line(20_809, 3, false), "22 Dec, 3 days in a row");
+        assert_eq!(daily_line(20_809, 1, true), "Cleared, 1 day in a row");
     }
 
     #[test]

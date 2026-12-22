@@ -3,13 +3,13 @@
 use macroquad::prelude::*;
 
 use super::lake::snow_pad;
-use super::{format_time_exact, pal, sprig, Face, Renderer, Type, View, Weight};
+use super::{format_time_exact, pal, slab, sprig, Face, Renderer, Type, View, Weight};
 use crate::core::daily::format_date;
 use crate::core::field::Field;
 use crate::core::{daily, Difficulty};
 use crate::fx::Fx;
 use crate::layout::{Layout, StatsTab};
-use crate::progress::{Keeper, Picture, Tally, GOALS};
+use crate::progress::{DayMark, Keeper, Picture, Progress, Tally, GOALS};
 use crate::theme::{self, alpha, Palette, THEMES};
 
 /// Draws with another theme's colours for a while.
@@ -42,6 +42,14 @@ pub fn stats_summary(wins: u32, best_streak: u32, daily_days: u32) -> String {
         best_streak,
         count(daily_days, "daily lake", "daily lakes")
     )
+}
+
+/// The same on the daily lake's tab.
+pub fn daily_summary(streak: u32, longest: u32, days: u32) -> String {
+    if days == 0 {
+        return "Clear one a day to fill the calendar".to_owned();
+    }
+    format!("Days in a row: {streak} now, {longest} at most · {days} cleared in all")
 }
 
 /// The lines under a kind of board's name on the stats page.
@@ -161,7 +169,11 @@ impl Renderer {
         let ty = Type::of(l);
         let p = pal();
         let pr = &keeper.progress;
-        let sub = stats_summary(pr.wins(), pr.best_streak, pr.daily_days);
+        let sub = if view.stats_tab == StatsTab::Daily {
+            daily_summary(view.daily_streak, view.longest_daily, pr.daily_days)
+        } else {
+            stats_summary(pr.wins(), pr.best_streak, pr.daily_days)
+        };
         self.page("Stats", &sub, l, view);
         for (tab, r) in StatsTab::ALL.into_iter().zip(l.stats_tabs()) {
             let face = if tab == view.stats_tab {
@@ -201,6 +213,71 @@ impl Renderer {
             draw_rectangle(row.x, row.bottom(), row.w, 1.0, alpha(p.score, 0.7));
             if replay {
                 self.button(watch, "Watch", Face::Snow, 1.0, l, view);
+            }
+        }
+        if view.stats_tab == StatsTab::Daily {
+            self.calendar(pr, l, view);
+        }
+    }
+
+    /// A month of daily lakes: the cleared days are pads of snow, the missed ones struck
+    /// through, and today has the lamp on it.
+    fn calendar(&self, pr: &Progress, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let c = l.calendar();
+        let start = daily::month_start(view.today, view.months_back);
+        let face = |more: bool| if more { Face::Snow } else { Face::Bare };
+        let more = view.months_back < pr.months_back(view.today);
+        for (r, face, way) in [
+            (c.earlier, face(more), -1.0),
+            (c.later, face(view.months_back > 0), 1.0),
+        ] {
+            let (top, ink) = self.button_face(r, face, 1.0, l, view);
+            let (at, s) = (top.center(), top.h * 0.2);
+            draw_triangle(
+                at + vec2(-0.6 * s * way, -s),
+                at + vec2(-0.6 * s * way, s),
+                at + vec2(0.8 * s * way, 0.0),
+                ink,
+            );
+        }
+        let mid = (c.earlier.right() + c.later.x) / 2.0;
+        let y = c.earlier.center().y + ty.body * 0.34;
+        let room = c.later.x - c.earlier.right() - l.unit;
+        let month = daily::format_month(start);
+        self.text_centered(&month, mid, y, ty.body, room, Weight::Bold, p.frost);
+        let size = (c.names[0].h * 0.72).min(ty.small);
+        for (r, name) in c.names.iter().zip(["M", "T", "W", "T", "F", "S", "S"]) {
+            let (x, y) = (r.center().x, r.center().y + size * 0.34);
+            let soft = alpha(p.frost, 0.7);
+            self.text_centered(name, x, y, size, r.w, Weight::Regular, soft);
+        }
+        for i in 0..daily::month_length(start) {
+            let day = start + i;
+            let r = c.days[daily::weekday(start) + i as usize];
+            let (x, y) = (r.center().x, r.center().y + size * 0.34);
+            let w = (r.h * 1.6).min(r.w * 0.86);
+            let pad = Rect::new(x - w / 2.0, r.y + r.h * 0.05, w, r.h * 0.86);
+            let mark = pr.daily_mark(day, view.today);
+            let (ink, weight) = match mark {
+                DayMark::Cleared => {
+                    slab(pad, pad.h * 0.25, 0.0, p.snow, p.snow);
+                    (p.trace, Weight::Bold)
+                }
+                DayMark::Missed => (alpha(p.frost, 0.8), Weight::Regular),
+                DayMark::Plain => (alpha(p.frost, 0.6), Weight::Regular),
+            };
+            let text = (i + 1).to_string();
+            self.text_centered(&text, x, y, size, r.w, weight, ink);
+            let line = (l.unit * 0.1).max(1.5);
+            if mark == DayMark::Missed {
+                let (a, b) = (pad.w * 0.3, pad.h * 0.3);
+                let mid = r.y + r.h * 0.48;
+                draw_line(x - a, mid + b, x + a, mid - b, line, alpha(p.frost, 0.7));
+            }
+            if day == view.today {
+                draw_rectangle_lines(pad.x, pad.y, pad.w, pad.h, line * 2.0, p.lamp);
             }
         }
     }

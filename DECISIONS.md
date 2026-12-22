@@ -316,3 +316,13 @@ came up.
 88. **The game has its own keys for typing a code on a phone.** miniquad's way of showing
     Android's keyboard is patchy, and the game's own look the same on every phone and on the web.
     miniquad has no clipboard on Android either, so `platform.rs` asks Android for it directly.
+89. **The run of days stands until the day is over.** With today's lake not cleared yet, the
+    run up to yesterday is still shown; it only ends when a whole day has gone by. A lost game
+    doesn't end it either, as the daily lake can be tried again, and a win with hints counts.
+90. **A daily lake counts for its own day,** even when it's finished after midnight. It used to
+    count for the day it ended on, which would now put a hole in the calendar.
+91. **0.1.0 kept only the last day cleared and how many there were.** The last day goes on the
+    calendar and the number is kept for the Lantern Fair theme. Days before the first one known
+    are left blank rather than marked missed, since nobody knows.
+92. **Missed days are struck through and cleared ones are filled,** so the calendar can be read
+    without telling colours apart.

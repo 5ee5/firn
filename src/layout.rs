@@ -108,6 +108,18 @@ pub enum CustomItem {
     Back,
 }
 
+/// Where the stats page's calendar goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Calendar {
+    /// The buttons to the month before and the month after, with the month's name between.
+    pub earlier: Rect,
+    pub later: Rect,
+    /// The days of the week, Monday first.
+    pub names: [Rect; 7],
+    /// Six weeks of days, Monday first.
+    pub days: [Rect; 42],
+}
+
 /// The code screen's buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeItem {
@@ -364,7 +376,7 @@ impl Layout {
     }
 
     /// How many lines the results card has room for above its buttons.
-    pub const RESULT_LINES: usize = 7;
+    pub const RESULT_LINES: usize = 8;
 
     /// The room the results card has above its buttons, in units: the heading and the lines.
     const RESULTS_HEAD: f32 = 5.4 + Self::RESULT_LINES as f32 * 1.75;
@@ -543,6 +555,33 @@ impl Layout {
                 (row, watch)
             })
             .collect()
+    }
+
+    /// The calendar on the stats page's Daily tab, under that tab's one row.
+    pub fn calendar(&self) -> Calendar {
+        let body = self.page_body();
+        let top = self.stats_rows()[0].0.bottom() + self.unit * 0.4;
+        let w = body.w.min(self.unit * 24.0);
+        let x = body.center().x - w / 2.0;
+        let room = body.bottom() - top;
+        // The month between its two buttons, then the days' names and up to six weeks.
+        let head = (self.unit * 2.4).max(self.tap).min(room * 0.3);
+        let side = head.max(self.unit * 3.4);
+        let line = (room - head) / 7.0;
+        let day = |week: usize, weekday: usize| {
+            Rect::new(
+                x + weekday as f32 * w / 7.0,
+                top + head + week as f32 * line,
+                w / 7.0,
+                line,
+            )
+        };
+        Calendar {
+            earlier: Rect::new(x, top, side, head),
+            later: Rect::new(x + w - side, top, side, head),
+            names: std::array::from_fn(|d| day(0, d)),
+            days: std::array::from_fn(|i| day(1 + i / 7, i % 7)),
+        }
     }
 
     /// The baseline for a card's heading.
@@ -773,6 +812,26 @@ mod tests {
                     rows.iter().all(|r| r.1.w >= l.tap && r.1.h >= l.tap * 0.99),
                     "{at}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_calendar_fits_under_the_daily_lakes_row() {
+        for l in layouts() {
+            let (body, c) = (l.page_body(), l.calendar());
+            let at = format!("{}x{}", l.width, l.height);
+            assert!(c.earlier.y >= l.stats_rows()[0].0.bottom(), "{at}");
+            assert!(!overlap(c.earlier, c.later) && c.names[0].y >= c.earlier.bottom() - 0.01);
+            for r in [c.earlier, c.later].iter().chain(&c.names).chain(&c.days) {
+                assert!(inside(body, *r), "{at}: {r:?}");
+            }
+            for (i, r) in c.days.iter().enumerate() {
+                assert!(r.h > l.unit * 0.95 && r.w > l.unit * 1.8, "{at}: {r:?}");
+                assert!(c.days[i + 1..].iter().all(|o| !overlap(*r, *o)), "{at}");
+            }
+            if l.tap > 0.0 {
+                assert!(c.earlier.w >= l.tap && c.earlier.h >= l.tap * 0.8, "{at}");
             }
         }
     }

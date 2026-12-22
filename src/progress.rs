@@ -1,8 +1,8 @@
 //! What the warden keeps across games, beside `save` in the data folder:
 //!
 //! - `progress`: for each kind of board the games, wins, streaks, best time and 3BV a
-//!   second; the daily lake's best time today; and the theme the game is shown in. Themes
-//!   are unlocked by what these say, so there's no separate list to keep (or to edit);
+//!   second; the days the daily lake was cleared and its best time today; and the theme the
+//!   game is shown in. Themes are unlocked by what these say, so there's no separate list to keep (or to edit);
 //! - `gallery`: the best finished lakes, each kept as where its mines were;
 //! - `replay-<kind>`: the fastest game of each kind, as its mines and its moves, to watch.
 //!
@@ -10,12 +10,13 @@
 //! as a win but sets no best time, and isn't hung in the gallery or kept as a replay. Each file is text,
 //! written atomically, and a line that can't be read is skipped, like `save`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
 use crate::core::field::Field;
 use crate::core::game::{Move, MoveKind};
-use crate::core::{score, Difficulty, Game, Phase};
+use crate::core::{daily, score, Difficulty, Game, Phase};
 use crate::platform;
 use crate::save::write_atomic;
 use crate::theme::THEMES;
@@ -76,7 +77,8 @@ pub struct Outcome {
     /// Seconds played.
     pub time: f32,
     pub bv: u32,
-    /// The day it ended on, in days since 1970 (UTC), as the daily lake counts them.
+    /// The day it ended on, in days since 1970 (UTC), as the daily lake counts them. For the
+    /// daily lake, the day it's the lake of, even if midnight went by meanwhile.
     pub day: u64,
     /// A hint was used.
     pub assisted: bool,
@@ -86,12 +88,15 @@ impl Outcome {
     /// The outcome of `game` as it stands: `None` if nothing was swept. A game still going
     /// is one given up.
     pub fn of(game: &Game, day: u64) -> Option<Self> {
+        let lake_of = (game.difficulty == Difficulty::Daily)
+            .then_some(game.seed)
+            .and_then(daily::day_from_seed);
         (game.phase != Phase::Ready).then(|| Self {
             difficulty: game.difficulty,
             won: game.is_won(),
             time: game.time,
             bv: game.three_bv(),
-            day,
+            day: lake_of.unwrap_or(day),
             assisted: game.assisted,
         })
     }
@@ -109,7 +114,7 @@ pub struct News {
 }
 
 /// Records across every game.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     /// By [`Difficulty::index`].
     pub tallies: [Tally; Difficulty::COUNT],
@@ -118,11 +123,42 @@ pub struct Progress {
     pub best_streak: u32,
     /// How many days' daily lakes have been cleared.
     pub daily_days: u32,
+    /// Which days those were. 0.1.0 only remembered the last, so there may be fewer here.
+    pub cleared: BTreeSet<u64>,
     /// The last day the daily lake was cleared, and the best time that day.
     pub daily_day: Option<u64>,
     pub daily_time: Option<f32>,
     /// The theme the game is shown in.
     pub theme: usize,
+}
+
+/// A day on the calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DayMark {
+    Cleared,
+    /// It went by uncleared, after the first one that was cleared.
+    Missed,
+    /// Before the player began, today, or still to come.
+    Plain,
+}
+
+/// The unbroken runs of `days`, each as its first and last, in order.
+fn runs(days: &BTreeSet<u64>) -> impl Iterator<Item = (u64, u64)> + '_ {
+    let starts = days.iter().filter(|&&d| d == 0 || !days.contains(&(d - 1)));
+    starts.map(|&a| {
+        let b = (a..).take_while(|d| days.contains(d)).last();
+        (a, b.unwrap_or(a))
+    })
+}
+
+/// The days `text` stands for, `20800` or `20800-20809`: none if it's nonsense.
+fn run_of(text: &str) -> std::ops::Range<u64> {
+    let (a, b) = text.split_once('-').unwrap_or((text, text));
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        // No run is longer than a hundred years.
+        (Ok(a), Ok(b)) if a <= b && b < 100_000 && b - a < 36_600 => a..b + 1,
+        _ => 0..0,
+    }
 }
 
 impl Progress {
@@ -168,6 +204,47 @@ impl Progress {
         i < THEMES.len() && have >= need
     }
 
+    /// Days in a row, up to `day`, with the daily lake cleared. While today's isn't yet, the
+    /// run up to yesterday still stands.
+    pub fn daily_streak(&self, day: u64) -> u32 {
+        let last = if self.cleared.contains(&day) {
+            day
+        } else {
+            day.saturating_sub(1)
+        };
+        (0..=last)
+            .rev()
+            .take_while(|d| self.cleared.contains(d))
+            .count() as u32
+    }
+
+    /// The most days in a row there have been.
+    pub fn longest_daily_streak(&self) -> u32 {
+        runs(&self.cleared)
+            .map(|(a, b)| (b - a) as u32 + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// What the calendar says of `day`, seen from `today`.
+    pub fn daily_mark(&self, day: u64, today: u64) -> DayMark {
+        if self.cleared.contains(&day) {
+            DayMark::Cleared
+        } else if day < today && self.cleared.first().is_some_and(|&first| first < day) {
+            DayMark::Missed
+        } else {
+            DayMark::Plain
+        }
+    }
+
+    /// How many months back from `today` the calendar goes: to the first day cleared.
+    pub fn months_back(&self, today: u64) -> u32 {
+        let first = self.cleared.first().map_or(today, |&d| d.min(today));
+        (0..)
+            .find(|&n| daily::month_start(today, n) <= first)
+            .unwrap_or(0)
+    }
+
     /// The best time on the daily lake of `day`.
     pub fn best_today(&self, day: u64) -> Option<f32> {
         self.daily_time.filter(|_| self.daily_day == Some(day))
@@ -208,12 +285,14 @@ impl Progress {
             self.best_streak = self.best_streak.max(self.streak);
         }
         if o.won && o.difficulty == Difficulty::Daily {
-            if self.daily_day != Some(o.day) {
+            if self.cleared.insert(o.day) {
                 self.daily_days += 1;
+            }
+            if self.daily_day.is_none_or(|d| d < o.day) {
                 self.daily_day = Some(o.day);
                 self.daily_time = None;
             }
-            if !o.assisted {
+            if !o.assisted && self.daily_day == Some(o.day) {
                 self.daily_time = Some(self.daily_time.map_or(o.time, |b| b.min(o.time)));
             }
         }
@@ -258,11 +337,15 @@ impl Progress {
                 "best_streak" => p.best_streak = n().map_or(p.best_streak, |n| n as u32),
                 "daily_days" => p.daily_days = n().map_or(p.daily_days, |n| n as u32),
                 "daily_day" => p.daily_day = n().or(p.daily_day),
+                "daily_cleared" => p.cleared.extend(v.split_whitespace().flat_map(run_of)),
                 "daily_time" => p.daily_time = f().or(p.daily_time),
                 "theme" => p.theme = n().map_or(p.theme, |n| n as usize),
                 _ => {}
             }
         }
+        // A file from before the days were kept still says which was the last.
+        p.cleared.extend(p.daily_day);
+        p.daily_days = p.daily_days.max(p.cleared.len() as u32);
         // A file can't claim more wins than games, or a theme that isn't earned.
         for t in &mut p.tallies {
             t.wins = t.wins.min(t.games);
@@ -293,6 +376,18 @@ impl Progress {
             "streak={}\nbest_streak={}\ndaily_days={}\n",
             self.streak, self.best_streak, self.daily_days
         );
+        if !self.cleared.is_empty() {
+            let runs: Vec<String> = runs(&self.cleared)
+                .map(|(a, b)| {
+                    if a == b {
+                        a.to_string()
+                    } else {
+                        format!("{a}-{b}")
+                    }
+                })
+                .collect();
+            out += &format!("daily_cleared={}\n", runs.join(" "));
+        }
         if let Some(day) = self.daily_day {
             out += &format!("daily_day={day}\n");
             // There's none if today's lake has only been cleared with hints.
@@ -898,6 +993,9 @@ mod tests {
         let b = p.tally(Beginner);
         assert_eq!((b.games, b.wins, b.best_time), (3, 2, Some(31.25)));
         assert_eq!((p.theme, p.best_today(20_804)), (1, Some(95.5)));
+        // The last daily lake cleared is the one day known.
+        assert_eq!((p.daily_streak(20_805), p.daily_days), (1, 1));
+        assert_eq!(p.daily_mark(20_804, 20_809), DayMark::Cleared);
         assert_eq!(p.tally(HardExpert), &Tally::default());
         let g = Gallery::parse("beginner 9 9 31.25 30 1797580800 0 100002000004000000008\n");
         assert_eq!(g.0.len(), 1);
@@ -922,6 +1020,61 @@ mod tests {
         p.record(&outcome(Custom, false, 1.0));
         p.record(&outcome(Beginner, true, 9.0));
         assert_eq!(p.streak, 2);
+    }
+
+    #[test]
+    fn days_in_a_row_are_counted_and_marked() {
+        let mut p = Progress::default();
+        let clear = |p: &mut Progress, day| {
+            p.record(&Outcome {
+                day,
+                ..outcome(Daily, true, 60.0)
+            });
+        };
+        assert_eq!((p.daily_streak(100), p.longest_daily_streak()), (0, 0));
+        assert_eq!(
+            (p.daily_mark(99, 100), p.months_back(100)),
+            (DayMark::Plain, 0)
+        );
+        for day in [100, 101, 102, 104, 104, 105] {
+            clear(&mut p, day);
+        }
+        assert_eq!((p.daily_days, p.longest_daily_streak()), (5, 3));
+        // Up to today, or to yesterday while there's still time for today's.
+        assert_eq!(p.daily_streak(105), 2);
+        assert_eq!(p.daily_streak(106), 2);
+        assert_eq!(p.daily_streak(107), 0);
+        // A lost game doesn't break it.
+        p.record(&outcome(Daily, false, 9.0));
+        assert_eq!(p.daily_streak(105), 2);
+        let marks: Vec<DayMark> = (99..=107).map(|d| p.daily_mark(d, 107)).collect();
+        use DayMark::*;
+        assert_eq!(
+            marks,
+            [Plain, Cleared, Cleared, Cleared, Missed, Cleared, Cleared, Missed, Plain]
+        );
+        assert!(p.format().contains("daily_cleared=100-102 104-105\n"));
+        assert_eq!(Progress::parse(&p.format()), p);
+        // Day 100 is in April 1970.
+        assert_eq!((p.months_back(107), p.months_back(150)), (0, 1));
+    }
+
+    #[test]
+    fn nonsense_days_are_skipped() {
+        let p = Progress::parse("daily_cleared=5 x 9-7 12-13 1-99999999999 8-\n");
+        assert_eq!(p.cleared.iter().copied().collect::<Vec<_>>(), [5, 12, 13]);
+        assert_eq!(p.daily_days, 3);
+    }
+
+    #[test]
+    fn a_daily_lake_finished_after_midnight_counts_for_its_own_day() {
+        let g = won(Daily, daily::seed(20_809));
+        let o = Outcome::of(&g, 20_810).unwrap();
+        assert_eq!(o.day, 20_809);
+        let mut k = Keeper::default();
+        k.finish(&g, 0, 20_810 * 86_400 + 30);
+        assert_eq!(k.progress.daily_streak(20_810), 1);
+        assert!(k.replay(Daily, 20_810).is_none() && k.replay(Daily, 20_809).is_some());
     }
 
     #[test]

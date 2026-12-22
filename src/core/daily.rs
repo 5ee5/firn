@@ -58,6 +58,48 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+/// The first day of the month `back` months before the one `day` is in.
+pub fn month_start(day: u64, back: u32) -> u64 {
+    // From the 1st, a day back is in the month before.
+    let first = |day: u64| day.saturating_sub(u64::from(civil_date(day).2) - 1);
+    (0..back).fold(first(day), |start, _| first(start.saturating_sub(1)))
+}
+
+/// How many days the month beginning on day `start` has.
+pub fn month_length(start: u64) -> u64 {
+    // The first day that's in another month.
+    let month = civil_date(start).1;
+    (28..)
+        .find(|&n| civil_date(start + n).1 != month)
+        .unwrap_or(31)
+}
+
+/// The day of the week, Monday 0 to Sunday 6.
+pub fn weekday(day: u64) -> usize {
+    // 1 January 1970 was a Thursday.
+    ((day + 3) % 7) as usize
+}
+
+/// The month `day` is in, as `December 2026`.
+pub fn format_month(day: u64) -> String {
+    const NAMES: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let (y, m, _) = civil_date(day);
+    format!("{} {y}", NAMES[m as usize - 1])
+}
+
 /// `day` as `18 Dec 2026`.
 pub fn format_date(day: u64) -> String {
     let (y, m, d) = civil_date(day);
@@ -89,6 +131,25 @@ mod tests {
             assert_eq!(day_from_seed(seed(day)), Some(day));
         }
         assert_eq!(day_from_seed(12_345), None);
+    }
+
+    #[test]
+    fn months_begin_and_end_where_they_do() {
+        // 22 December 2026 is a Tuesday.
+        let today = 20_809;
+        assert_eq!(format_date(today), "22 Dec 2026");
+        assert_eq!((weekday(today), weekday(0), weekday(4)), (1, 3, 0));
+        let month = |back| {
+            let start = month_start(today, back);
+            (format_date(start), month_length(start))
+        };
+        assert_eq!(month(0), ("1 Dec 2026".to_owned(), 31));
+        assert_eq!(month(1), ("1 Nov 2026".to_owned(), 30));
+        assert_eq!(month(10), ("1 Feb 2026".to_owned(), 28));
+        assert_eq!(month(34), ("1 Feb 2024".to_owned(), 29));
+        assert_eq!(month(12), ("1 Dec 2025".to_owned(), 31));
+        assert_eq!(format_month(today), "December 2026");
+        assert_eq!(month_start(3, 5), 0);
     }
 
     #[test]

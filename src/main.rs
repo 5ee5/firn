@@ -118,6 +118,8 @@ struct App {
     marking: bool,
     title_time: f32,
     stats_tab: StatsTab,
+    /// How many months back the calendar on its Daily tab is turned.
+    months_back: u32,
     /// The seed for the next board, if one is waiting: the first board's, from `FIRN_SEED`.
     seed: Option<u64>,
     /// The code typed on the code screen, and whether Play was pressed on a wrong one.
@@ -158,6 +160,7 @@ impl App {
             marking: false,
             title_time: 0.0,
             stats_tab: StatsTab::Lakes,
+            months_back: 0,
             seed: dev::Shot::seed(),
             code: String::new(),
             refused: false,
@@ -344,6 +347,7 @@ impl App {
         self.count();
         self.watching = None;
         self.screen = screen;
+        self.months_back = 0;
         self.title_time = 0.0;
         self.held = None;
         self.audio.play(Sfx::Button, 0.6);
@@ -656,6 +660,23 @@ async fn main() {
                         .zip(l.stats_rows())
                         .find(|(_, (_, watch))| controls.tapped_in(*watch))
                         .map(|(&d, _)| d);
+                    if app.stats_tab == StatsTab::Daily {
+                        let c = l.calendar();
+                        let most = app.keeper.progress.months_back(today);
+                        let to = if controls.tapped_in(c.earlier) {
+                            (app.months_back + 1).min(most)
+                        } else if controls.tapped_in(c.later) {
+                            app.months_back.saturating_sub(1)
+                        } else {
+                            // Up and down turn it too.
+                            let to = i64::from(app.months_back) - i64::from(keys.step.1);
+                            to.clamp(0, i64::from(most)) as u32
+                        };
+                        if to != app.months_back {
+                            app.months_back = to;
+                            app.audio.play(Sfx::Tick, 0.5);
+                        }
+                    }
                     if tab != app.stats_tab {
                         app.stats_tab = tab;
                         app.audio.play(Sfx::Tick, 0.5);
@@ -763,10 +784,20 @@ async fn main() {
         // The board may have changed this frame (a new one, a zoom): place it again to draw.
         let cam = app.camera(&l);
         let live = app.screen == Screen::Play && !app.game.is_paused() && app.watching.is_none();
+        let shown_day = if app.screen == Screen::Play {
+            app.day
+        } else {
+            today
+        };
+        let progress = &app.keeper.progress;
         let view = View {
             screen: app.screen,
             title_time: app.title_time,
             stats_tab: app.stats_tab,
+            months_back: app.months_back,
+            daily_streak: progress.daily_streak(shown_day),
+            longest_daily: progress.longest_daily_streak(),
+            daily_done: progress.cleared.contains(&shown_day),
             muted: app.save.muted,
             music: app.save.music,
             reduced: app.save.reduced_motion,
@@ -790,11 +821,7 @@ async fn main() {
             read: app.read_code(today),
             refused: app.refused,
             copied: app.copied > 0.0,
-            today: if app.screen == Screen::Play {
-                app.day
-            } else {
-                today
-            },
+            today: shown_day,
             pressing: pointer.pressing,
             hold: pointer.hold.filter(|_| live),
             best: app.keeper.progress.best(app.game.difficulty, app.day),

@@ -45,7 +45,8 @@ Ready-made builds for Android and Linux are on the
   turned down, and it says what's wrong.
 - **The daily lake:** one Intermediate board a day, the same for everyone, with its first cell
   marked so that it really is the same. Your best time for it is kept for the day. The day
-  turns at midnight UTC.
+  turns at midnight UTC. The title and the results count the days in a row you've cleared it,
+  and a calendar on the Stats page shows the days you did and the ones you missed.
 - **Hints:** stuck? "Show me" (or H) rings a cell that's certainly safe and lights the numbers
   that prove it, as few of them as will do. It doesn't sweep the cell for you. A game with a
   hint in it is marked "assisted": it counts in your stats like any other, but sets no best
@@ -94,9 +95,10 @@ Ready-made builds for Android and Linux are on the
     date;
   - **Themes:** every theme as a swatch, the locked ones frosted over with what opens them
     and how far along you are; choose any unlocked one;
-  - **Stats:** under three tabs (Lakes, Hard and Daily), for each kind of board the games played and won, the current and longest run
-    of wins, the best and average time, and 3BV a second (see below), with **Watch** to play
-    back your best game of that kind move by move;
+  - **Stats:** under three tabs (Lakes, Hard and Daily), for each kind of board the games
+    played and won, the current and longest run of wins, the best and average time, and 3BV a
+    second (see below), with **Watch** to play back your best game of that kind move by move.
+    The Daily tab has the calendar, back to the first day you cleared;
   - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate and Question
     marks toggles;
   - a results card with the time, the best time, 3BV, 3BV a second, the moves made, the board's
@@ -231,6 +233,7 @@ the click back.
 | G, T, S | On the title: Gallery, Themes, Stats |
 | 1 to 8 | On the Themes page: choose a theme |
 | Left and right | On the Stats page: the other tabs |
+| Up and down | On the Stats page's Daily tab: the month before, the month after |
 | M | Sound on / off |
 | N | Music on / off |
 | V | Reduced motion on / off |
