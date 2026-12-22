@@ -11,7 +11,7 @@ the cells round them are thin. Mark the thin ice with a spruce sprig and don't s
 
 <p>
   <img src="docs/screenshots/lost.png" width="49%" alt="Thin ice: the holes and the cracks, in the Rowan theme">
-  <img src="docs/screenshots/expert.png" width="49%" alt="An Expert lake in the Blue Hour theme">
+  <img src="docs/screenshots/expert.png" width="49%" alt="A Hard Expert lake in the Blue Hour theme">
 </p>
 <p>
   <img src="docs/screenshots/phone-title.png" width="32%" alt="The title screen on a phone">
@@ -272,8 +272,8 @@ app pauses the game.
 
 ## Saves
 
-The settings (sound, music, reduced motion, vibration, question marks, the last board played
-and the custom board's size) are stored as `key=value` lines in `$XDG_DATA_HOME/firn/save`.
+The settings (everything on the pause screen, the last board played and the custom board's
+size) are stored as `key=value` lines in `$XDG_DATA_HOME/firn/save`.
 The default is `~/.local/share/firn/save`. On macOS it's
 `~/Library/Application Support/firn`, and on Windows it's `%APPDATA%\firn`. On Android
 it's in the app's private storage, so uninstalling removes it.
