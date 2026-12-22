@@ -156,9 +156,19 @@ The settings are in `[package.metadata.android]` in `Cargo.toml`:
 - it runs fullscreen in portrait;
 - it builds for 32- and 64-bit ARM.
 
-**If you installed 0.1.0, uninstall it once.** Its package was `rust.mines`. Android takes the
-new name for a different app, so this one doesn't install over the old one but beside it, and
-can't read its records. Updates from now on install over each other as usual.
+**If you have 0.1.0, bring your records over before you uninstall it.** Its package was
+`rust.mines`. Android takes the new name for a different app, so this one installs beside the
+old one and can't read its records. It can be given a copy, though:
+
+1. Install 0.1.1 from the releases page. It updates the old app, which is then called
+   "Firn (old)".
+2. In the old app, open Stats and press **Copy my records**.
+3. In this one, open Stats and press **Bring my records over**, which is there while the copy is
+   on the clipboard. The old games are added to the ones you've played here.
+4. Uninstall the old app.
+
+It can be done once. A game left part way in the old app doesn't come along. Later versions
+install over this one as usual.
 
 Edges are antialiased where the phone's GPU offers it and plain where it doesn't (the
 emulator's software renderer, for one).

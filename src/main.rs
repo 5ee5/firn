@@ -12,6 +12,7 @@ mod music;
 mod platform;
 mod progress;
 mod race;
+mod records;
 mod render;
 mod save;
 mod synth;
@@ -28,6 +29,7 @@ use crate::input::{Controls, Kind};
 use crate::layout::{Button, CodeItem, CustomItem, Layout, ResultItem, StatsTab, TitleItem};
 use crate::progress::{Keeper, News, Replay};
 use crate::race::Race;
+use crate::records::Offer;
 use crate::render::{Screen, View};
 use crate::save::Save;
 use crate::synth::Sfx;
@@ -134,6 +136,10 @@ struct App {
     no_browser: bool,
     /// Seconds left of saying that the board's code was copied.
     copied: f32,
+    /// The old app's records, for the stats page to bring over, and how long until it's time
+    /// to look for them again.
+    offer: Offer,
+    offer_in: f32,
     /// The day the daily board on screen is for.
     day: u64,
     /// A custom-screen button being held, and for how long, so it repeats.
@@ -175,6 +181,8 @@ impl App {
             refused: false,
             no_browser: false,
             copied: 0.0,
+            offer: Offer::Nothing,
+            offer_in: 0.0,
             day: daily::day_of(now()),
             held: None,
             counted: false,
@@ -345,6 +353,38 @@ impl App {
         }
     }
 
+    /// Looks now and then whether the old app's records are on the clipboard, until they've
+    /// been brought over: they may be copied while the stats page is up behind that app.
+    fn look_for_records(&mut self, dt: f32) {
+        self.offer_in -= dt;
+        if self.offer_in > 0.0 || self.keeper.progress.brought_in {
+            return;
+        }
+        self.offer_in = 1.0;
+        self.offer = match (platform::records_waiting(), self.offer) {
+            (false, _) => Offer::Nothing,
+            (true, Offer::Nothing) => Offer::Waiting,
+            // What came of the last press stays to be read.
+            (true, was) => was,
+        };
+    }
+
+    /// Adds the records on the clipboard to these.
+    fn bring_records(&mut self) {
+        let text = platform::paste().unwrap_or_default();
+        self.offer = match self.keeper.bring_in(&text) {
+            Ok(games) => {
+                self.fx.set_theme(self.keeper.progress.theme);
+                self.audio.play(Sfx::Button, 0.6);
+                Offer::Done(games)
+            }
+            Err(_) => {
+                self.audio.play(Sfx::Refuse, 0.6);
+                Offer::Failed
+            }
+        };
+    }
+
     /// Plays back the best game of kind `d`, if one is kept.
     fn watch(&mut self, d: Difficulty) {
         let Some(replay) = self.keeper.replay(d, daily::day_of(now())).cloned() else {
@@ -361,6 +401,8 @@ impl App {
         self.watching = None;
         self.screen = screen;
         self.months_back = 0;
+        self.offer = Offer::Nothing;
+        self.offer_in = 0.0;
         self.title_time = 0.0;
         self.held = None;
         self.audio.play(Sfx::Button, 0.6);
@@ -660,7 +702,20 @@ async fn main() {
                 }
             }
             Screen::Themes | Screen::Stats | Screen::Gallery => {
-                if keys.pause || controls.tapped_in(l.page_back()) {
+                if app.screen == Screen::Stats {
+                    app.look_for_records(dt);
+                }
+                let (left, bring) = l.stats_foot();
+                // Back moves over to make room for the old app's records.
+                let back = match app.offer {
+                    Offer::Nothing => l.page_back(),
+                    _ => left,
+                };
+                if (app.offer != Offer::Nothing && !app.keeper.progress.brought_in)
+                    && controls.tapped_in(bring)
+                {
+                    app.bring_records();
+                } else if keys.pause || controls.tapped_in(back) {
                     app.go(Screen::Title);
                 } else if app.screen == Screen::Themes {
                     let tapped = l.theme_tiles().iter().position(|&r| controls.tapped_in(r));
@@ -865,6 +920,7 @@ async fn main() {
             refused: app.refused,
             no_browser: app.no_browser,
             copied: app.copied > 0.0,
+            offer: app.offer,
             today: shown_day,
             pressing: pointer.pressing,
             hold: pointer.hold.filter(|_| live),

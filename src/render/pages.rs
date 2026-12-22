@@ -10,6 +10,7 @@ use crate::core::{daily, Difficulty};
 use crate::fx::Fx;
 use crate::layout::{Layout, StatsTab};
 use crate::progress::{DayMark, Keeper, Picture, Progress, Tally, GOALS};
+use crate::records::Offer;
 use crate::theme::{self, alpha, Palette, THEMES};
 
 /// Draws with another theme's colours for a while.
@@ -75,14 +76,27 @@ pub fn stats_lines(d: Difficulty, t: &Tally) -> Vec<String> {
     lines
 }
 
+/// What the button that brings the old app's records over says, if it's there.
+fn offer_lines(offer: Offer) -> Option<(&'static str, String, Face)> {
+    let bring = "Bring my records over";
+    match offer {
+        Offer::Nothing => None,
+        Offer::Waiting => Some((bring, "Copied from the old Firn".into(), Face::Main)),
+        Offer::Failed => Some((bring, "Didn't work. Copy them again".into(), Face::Main)),
+        Offer::Done(0) => Some((bring, "There were no games in it".into(), Face::Main)),
+        Offer::Done(1) => Some(("Records added", "1 game".into(), Face::Bare)),
+        Offer::Done(n) => Some(("Records added", format!("{n} games"), Face::Bare)),
+    }
+}
+
 impl Renderer {
-    /// A page's card, heading and Back button.
-    fn page(&self, title: &str, sub: &str, l: &Layout, view: &View) {
+    /// A page's card, heading and Back button, which is at `back`.
+    fn page(&self, title: &str, sub: &str, back: Rect, l: &Layout, view: &View) {
         let card = l.page();
         self.card(card, l);
         self.heading(card, title, Some(sub), l);
         let label = if view.touch { "Back" } else { "Back (Esc)" };
-        self.button(l.page_back(), label, Face::Snow, 1.0, l, view);
+        self.button(back, label, Face::Snow, 1.0, l, view);
     }
 
     // ---------- themes ----------
@@ -112,7 +126,7 @@ impl Renderer {
             .filter(|&i| keeper.progress.unlocked(i))
             .count();
         let sub = format!("{open} of {} unlocked by playing", THEMES.len());
-        self.page("Themes", &sub, l, view);
+        self.page("Themes", &sub, l.page_back(), l, view);
         for (i, r) in l.theme_tiles().into_iter().enumerate() {
             let unlocked = keeper.progress.unlocked(i);
             let chosen = fx.theme() == i;
@@ -174,7 +188,13 @@ impl Renderer {
         } else {
             stats_summary(pr.wins(), pr.best_streak, pr.daily_days)
         };
-        self.page("Stats", &sub, l, view);
+        if let Some((label, under, face)) = offer_lines(view.offer) {
+            let (back, bring) = l.stats_foot();
+            self.page("Stats", &sub, back, l, view);
+            self.button_two(bring, label, &under, face, 1.0, l, view);
+        } else {
+            self.page("Stats", &sub, l.page_back(), l, view);
+        }
         for (tab, r) in StatsTab::ALL.into_iter().zip(l.stats_tabs()) {
             let face = if tab == view.stats_tab {
                 Face::Main
@@ -383,7 +403,7 @@ impl Renderer {
         } else {
             "Your best lakes: the hardest, cleared fastest"
         };
-        self.page("Gallery", sub, l, view);
+        self.page("Gallery", sub, l.page_back(), l, view);
         for (i, r) in l.gallery_frames().into_iter().enumerate() {
             self.frame(r, keeper.gallery.0.get(i), i, l);
         }

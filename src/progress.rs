@@ -18,6 +18,7 @@ use crate::core::field::Field;
 use crate::core::game::{Move, MoveKind};
 use crate::core::{daily, score, Difficulty, Game, Phase};
 use crate::platform;
+use crate::records;
 use crate::save::write_atomic;
 use crate::theme::THEMES;
 
@@ -59,6 +60,21 @@ impl Tally {
         (self.games > 0).then(|| self.wins as f32 / self.games as f32)
     }
 
+    /// Adds the games in `old`, which were played before these.
+    fn bring_in(&mut self, old: &Tally) {
+        // A run of wins with nothing lost yet carries on from the old one.
+        if self.streak == self.games {
+            self.streak = self.streak.saturating_add(old.streak);
+        }
+        self.best_streak = self.best_streak.max(old.best_streak).max(self.streak);
+        self.games = self.games.saturating_add(old.games);
+        self.wins = self.wins.saturating_add(old.wins);
+        self.best_time = quicker(self.best_time, old.best_time);
+        self.win_time += old.win_time;
+        self.win_bv = self.win_bv.saturating_add(old.win_bv);
+        self.best_rate = self.best_rate.max(old.best_rate);
+    }
+
     pub fn average_time(&self) -> Option<f32> {
         (self.wins > 0).then(|| (self.win_time / f64::from(self.wins)) as f32)
     }
@@ -66,6 +82,14 @@ impl Tally {
     /// 3BV a second over every win: all the work done by all the time taken.
     pub fn average_rate(&self) -> Option<f32> {
         (self.win_time > 0.0).then(|| (self.win_bv as f64 / self.win_time) as f32)
+    }
+}
+
+/// The better of two times, either of which there may not be.
+fn quicker(a: Option<f32>, b: Option<f32>) -> Option<f32> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        _ => a.or(b),
     }
 }
 
@@ -130,6 +154,8 @@ pub struct Progress {
     pub daily_time: Option<f32>,
     /// The theme the game is shown in.
     pub theme: usize,
+    /// The records of 0.1.0's app were brought in, which is done once.
+    pub brought_in: bool,
 }
 
 /// A day on the calendar.
@@ -305,6 +331,35 @@ impl Progress {
         }
     }
 
+    /// Adds everything in `old`, which was played before this.
+    pub fn bring_in(&mut self, old: &Progress) {
+        let lost = Difficulty::ALL
+            .iter()
+            .filter(|&&d| d != Difficulty::Custom)
+            .any(|&d| self.tally(d).games > self.tally(d).wins);
+        if !lost {
+            self.streak = self.streak.saturating_add(old.streak);
+        }
+        self.best_streak = self.best_streak.max(old.best_streak).max(self.streak);
+        for (t, o) in self.tallies.iter_mut().zip(&old.tallies) {
+            t.bring_in(o);
+        }
+        // A day cleared in both is still one day.
+        let both = self.cleared.intersection(&old.cleared).count() as u32;
+        self.daily_days = self.daily_days.saturating_add(old.daily_days - both);
+        self.cleared.extend(&old.cleared);
+        if old.daily_day == self.daily_day {
+            self.daily_time = quicker(self.daily_time, old.daily_time);
+        } else if old.daily_day > self.daily_day {
+            (self.daily_day, self.daily_time) = (old.daily_day, old.daily_time);
+        }
+        // One chosen here stays.
+        if self.theme == 0 && self.unlocked(old.theme) {
+            self.theme = old.theme;
+        }
+        self.brought_in = true;
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut p = Progress::default();
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
@@ -340,6 +395,7 @@ impl Progress {
                 "daily_cleared" => p.cleared.extend(v.split_whitespace().flat_map(run_of)),
                 "daily_time" => p.daily_time = f().or(p.daily_time),
                 "theme" => p.theme = n().map_or(p.theme, |n| n as usize),
+                "brought_in" => p.brought_in = v == "1",
                 _ => {}
             }
         }
@@ -395,7 +451,11 @@ impl Progress {
                 out += &format!("daily_time={time}\n");
             }
         }
-        out + &format!("theme={}\n", self.theme)
+        out += &format!("theme={}\n", self.theme);
+        if self.brought_in {
+            out += "brought_in=1\n";
+        }
+        out
     }
 }
 
@@ -830,6 +890,50 @@ impl Keeper {
         Some(news)
     }
 
+    /// Takes in the records in `text`, copied from 0.1.0's app: adds its stats to these, and
+    /// keeps the best of both apps' lakes and games. Returns how many games there were.
+    pub fn bring_in(&mut self, text: &str) -> Result<u32, records::Fault> {
+        let files = records::unpack(text)?;
+        let file = |name: &str| {
+            let found = files.iter().find(|f| f.0 == name);
+            found.map_or("", |f| f.1.as_str())
+        };
+        let old = Progress::parse(file("progress"));
+        let games = old.tallies.iter().map(|t| t.games);
+        let games = games.fold(0, u32::saturating_add);
+        // Nothing to bring mustn't use up the one time it's done.
+        if games == 0 {
+            return Ok(0);
+        }
+        self.progress.bring_in(&old);
+        self.write("progress", &self.progress.format());
+        for p in Gallery::parse(file("gallery")).0 {
+            self.gallery.offer(p);
+        }
+        self.write("gallery", &self.gallery.format());
+        for d in Difficulty::ALL {
+            let name = replay_file(d);
+            let theirs = Replay::parse(file(&name))
+                .filter(|r| r.difficulty == d)
+                .and_then(Replay::checked)
+                // The daily lake's is only worth keeping for the last day it was cleared.
+                .filter(|r| {
+                    d != Difficulty::Daily
+                        || self.progress.daily_day.map(daily::seed) == Some(r.seed)
+                });
+            let Some(theirs) = theirs else {
+                continue;
+            };
+            let ours = self.replays[d.index()].as_ref();
+            let of_another_day = |o: &Replay| d == Difficulty::Daily && o.seed != theirs.seed;
+            if ours.is_none_or(|o| theirs.time < o.time || of_another_day(o)) {
+                self.write(&name, &theirs.format());
+                self.replays[d.index()] = Some(theirs);
+            }
+        }
+        Ok(games)
+    }
+
     /// The fastest game of kind `d`, if one is kept. The daily lake's is today's only.
     pub fn replay(&self, d: Difficulty, day: u64) -> Option<&Replay> {
         self.replays[d.index()]
@@ -1032,6 +1136,127 @@ mod tests {
         assert!(Replay::parse(&r.format()) == Some(r));
         let kept = Kept::parse(&(replay.replace("f0 s35", "f0") + "day=20804\n")).unwrap();
         assert_eq!((kept.so_far.times.len(), kept.day), (1, 20_804));
+    }
+
+    #[test]
+    fn old_records_are_added_to_what_was_played_since() {
+        let mut old = Progress::default();
+        for (d, won, time, day) in [
+            (Beginner, false, 5.0, 100),
+            (Beginner, true, 20.0, 100),
+            (Expert, true, 200.0, 100),
+            (Daily, true, 90.0, 101),
+        ] {
+            old.record(&Outcome {
+                day,
+                ..outcome(d, won, time)
+            });
+        }
+        let old = Progress::parse(&old.format());
+        let mut new = Progress::default();
+        for (won, time) in [(true, 30.0), (true, 25.0)] {
+            new.record(&outcome(Beginner, won, time));
+        }
+        new.record(&Outcome {
+            day: 102,
+            ..outcome(Daily, true, 80.0)
+        });
+        let mut p = new.clone();
+        p.bring_in(&old);
+        let b = p.tally(Beginner);
+        assert_eq!((b.games, b.wins, b.best_time), (4, 3, Some(20.0)));
+        assert_eq!((b.win_time, b.win_bv), (75.0, 90));
+        // Nothing was lost since, so the old runs of wins carry on.
+        assert_eq!((b.streak, b.best_streak), (3, 3));
+        assert_eq!((p.streak, p.best_streak), (6, 6));
+        assert_eq!((p.tally(Expert).wins, p.tally(HardExpert).games), (1, 0));
+        // Both days are cleared, and the later one is the last.
+        assert_eq!((p.daily_days, p.daily_streak(102)), (2, 2));
+        assert_eq!((p.best_today(102), p.best_today(101)), (Some(80.0), None));
+        assert!(p.brought_in && !new.brought_in);
+        assert_eq!(Progress::parse(&p.format()), p);
+        // A loss since ends the old run, but what it came to stands.
+        new.record(&outcome(Beginner, false, 1.0));
+        new.bring_in(&old);
+        assert_eq!((new.streak, new.tally(Beginner).streak), (0, 0));
+        assert_eq!(new.best_streak, 3);
+    }
+
+    #[test]
+    fn the_same_day_in_both_apps_is_one_day() {
+        let cleared = |time| {
+            let mut p = Progress::default();
+            p.record(&outcome(Daily, true, time));
+            p
+        };
+        let mut p = cleared(80.0);
+        p.bring_in(&cleared(60.0));
+        assert_eq!((p.daily_days, p.best_today(100)), (1, Some(60.0)));
+        // The biggest numbers a file can claim are no trouble either.
+        let huge = Progress::parse("beginner.games=4294967295\nstreak=4294967295\n");
+        p.bring_in(&huge);
+        p.bring_in(&huge);
+        assert_eq!(p.tally(Beginner).games, u32::MAX);
+    }
+
+    #[test]
+    fn the_theme_comes_along_unless_one_was_chosen_here() {
+        let mut old = Progress::default();
+        for _ in 0..5 {
+            old.record(&outcome(Beginner, true, 9.0));
+        }
+        old.theme = 2;
+        let mut p = Progress::default();
+        p.bring_in(&old);
+        assert_eq!(p.theme, 2);
+        let mut p = Progress {
+            theme: 1,
+            ..Progress::default()
+        };
+        p.bring_in(&old);
+        assert_eq!(p.theme, 1);
+    }
+
+    #[test]
+    fn a_keeper_takes_in_a_copy_and_keeps_the_best_of_both() {
+        let progress = "beginner.games=3\nbeginner.wins=2\nbeginner.best_time=7.5\n\
+                        streak=1\nbest_streak=2\n";
+        let replay = |time: f32| {
+            format!(
+                "difficulty=beginner\nseed=5\nsize=6x6\ntime={time}\nmines=800000000\n\
+                 moves=f0 s35\n"
+            )
+        };
+        let gallery = "beginner 9 9 31.25 30 1797580800 0 100002000004000000008\n";
+        let copy = |time| {
+            records::tests::pack(&[
+                ("progress", progress),
+                ("gallery", gallery),
+                ("replay-beginner", &replay(time)),
+            ])
+        };
+        let mut k = Keeper::default();
+        // A damaged copy changes nothing.
+        let damaged = copy(7.5).replace("wins=2", "wins=3");
+        assert_eq!(k.bring_in(&damaged), Err(records::Fault::Damaged));
+        assert_eq!(k.progress, Progress::default());
+        // Nor does an empty one, which leaves the next to be brought.
+        let empty = records::tests::pack(&[("progress", "beginner.games=0\ntheme=0\n")]);
+        assert_eq!(k.bring_in(&empty), Ok(0));
+        assert_eq!(k.progress, Progress::default());
+        assert_eq!(k.bring_in(&copy(7.5)), Ok(3));
+        assert_eq!(k.progress.tally(Beginner).wins, 2);
+        assert_eq!(k.gallery.0.len(), 1);
+        assert_eq!(k.replay(Beginner, 0).map(|r| r.time), Some(7.5));
+        // The faster game is the one kept, whichever app it's from.
+        for (theirs, kept) in [(9.0, 7.5), (6.0, 6.0)] {
+            let mut k = Keeper {
+                replays: k.replays.clone(),
+                ..Keeper::default()
+            };
+            k.bring_in(&copy(theirs)).unwrap();
+            assert_eq!(k.replay(Beginner, 0).map(|r| r.time), Some(kept));
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ use crate::core::{Difficulty, Game, Spec};
 use crate::fx::Fx;
 use crate::layout::{Layout, StatsTab};
 use crate::progress::{Keeper, News};
+use crate::records::Offer;
 use crate::theme::{self, alpha, mix, Palette};
 
 pub use screens::RESULTS_DELAY;
@@ -148,6 +149,8 @@ pub struct View {
     pub no_browser: bool,
     /// The board's code was just copied.
     pub copied: bool,
+    /// The old app's records, to bring over from the stats page.
+    pub offer: Offer,
     /// Today, in days since 1970 UTC, for the daily board's date.
     pub today: u64,
     /// Where the pointer is pressing, to show buttons pressed.

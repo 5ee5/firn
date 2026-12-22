@@ -260,7 +260,7 @@ came up.
     `~/.config/mines-android` to `~/.config/firn-android` if only the old one exists.
     Otherwise the first `sign-apk.sh` after the rename would quietly have made a new release key.
     The old folder is left alone.
-72. **On Android nothing can be carried over.** A new package name is a new app to Android, and
+72. **On Android nothing can be carried over** (until 0.2.1: see 101). A new package name is a new app to Android, and
     one app can't read another's private files. The old one has to be uninstalled by hand; it
     would otherwise sit beside the new one under the same name. `version_code` goes up to 2 all
     the same, so the numbers never run backwards.
@@ -350,3 +350,16 @@ came up.
     that otherwise never goes online. The button says which version is running, so the two can be
     compared at a glance. It's off the card, where the pause button is in a game: it isn't a way
     to play.
+101. **On Android the old app's records come over by the clipboard.** Both apps are signed with
+    the same key, but sharing files between them needs a content provider or a shared user id,
+    which `cargo-quad-apk` can't declare or which only counts from the first install. The
+    clipboard needs no permission, and copying codes used it already. So 0.1.1, a last version
+    of the old app from the branch `0.1.x`, copies its files as one text with a checksum, and
+    Stats takes it in here.
+102. **The button to bring them is only there while they're on the clipboard.** It goes by the
+    clip's label, which Android tells an app without announcing that it read the clipboard. Most
+    players never had 0.1.0, and never see it.
+103. **What's brought over is added, as the older games.** Counts and times add up, the better
+    best time, gallery and replays stay, and a run of wins carries on if nothing was lost here
+    since. It's done once, so that games can't be counted twice. The theme comes along unless one
+    was chosen here.

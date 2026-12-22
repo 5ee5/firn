@@ -207,6 +207,20 @@ pub fn paste() -> Option<String> {
     android::paste()
 }
 
+/// Whether the old app's records are on the clipboard. Only a phone has an old app; with
+/// `FIRN_TOUCH` a desktop pretends to.
+#[cfg(not(target_os = "android"))]
+pub fn records_waiting() -> bool {
+    touch_is_pretended() && paste().is_some_and(|t| crate::records::are_in(&t))
+}
+
+/// It goes by the clip's label: reading the clip itself would have Android tell the player
+/// so, every time.
+#[cfg(target_os = "android")]
+pub fn records_waiting() -> bool {
+    android::clip_label().as_deref() == Some(crate::records::LABEL)
+}
+
 /// Opens `url` in the player's browser. Returns whether there was one to ask.
 #[cfg(not(target_os = "android"))]
 pub fn open_page(url: &str) -> bool {
@@ -453,6 +467,35 @@ mod android {
             })
         };
         done.is_some()
+    }
+
+    /// `clipboard.getPrimaryClipDescription().getLabel().toString()`.
+    pub fn clip_label() -> Option<String> {
+        // SAFETY: as in `copy`.
+        unsafe {
+            framed(|env| {
+                let manager = clipboard(env)?;
+                let about = call_object_method!(
+                    env,
+                    manager,
+                    "getPrimaryClipDescription",
+                    "()Landroid/content/ClipDescription;"
+                );
+                if threw(env) || about.is_null() {
+                    return None;
+                }
+                let label =
+                    call_object_method!(env, about, "getLabel", "()Ljava/lang/CharSequence;");
+                if threw(env) || label.is_null() {
+                    return None;
+                }
+                let text = call_object_method!(env, label, "toString", "()Ljava/lang/String;");
+                if threw(env) || text.is_null() {
+                    return None;
+                }
+                Some(get_utf_str!(env, text).to_string())
+            })
+        }
     }
 
     /// `clipboard.getPrimaryClip().getItemAt(0).coerceToText(activity).toString()`.
