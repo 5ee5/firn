@@ -363,3 +363,7 @@ came up.
     best time, gallery and replays stay, and a run of wins carries on if nothing was lost here
     since. It's done once, so that games can't be counted twice. The theme comes along unless one
     was chosen here.
+104. **The Android app says it handles every settings change itself.** Otherwise Android restarts
+    its activity in the same process, which miniquad can't do, and the game crashed: when dark
+    mode came on, when a wallpaper brought new colours, or right after installing. `android/Dockerfile`
+    changes the one line of `cargo-quad-apk` that lists them, pinned to the version it's in.
