@@ -1,6 +1,6 @@
 [package]
 name = "mines"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Firn: a no-guess Minesweeper on a frozen lake"
 license = "MIT"
@@ -25,7 +25,7 @@ lto = "thin"
 package_name = "rust.mines"
 # The new app is Firn too, and both are on the phone while the records move.
 label = "Firn (old)"
-version_code = 2
+version_code = 3
 # The SDK it compiles and targets, the newest platform in the
 # notfl3/cargo-apk image. Google Play needs a newer target than this.
 android_version = 31

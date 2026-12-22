@@ -127,7 +127,7 @@ Firn builds into an APK with [cargo-quad-apk](https://github.com/not-fl3/cargo-q
 The settings are in `[package.metadata.android]` in `Cargo.toml`:
 
 - the package is `rust.mines`, shown as "Firn (old)": from 0.2.0 on Firn is another app,
-  `rust.firn`, and this one's Stats page copies its records for that;
+  `rust.firn`, and this one hands its records to that;
 - it targets Android SDK 31;
 - it runs fullscreen in portrait;
 - it builds for 32- and 64-bit ARM.

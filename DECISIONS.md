@@ -250,3 +250,7 @@ came up.
 70. **The app says it handles every settings change itself.** Otherwise Android restarts its
     activity in the same process, which miniquad can't do, and the game crashed when dark mode
     came on, say. `android/Dockerfile` and `android/res/values/integers.xml` do it.
+71. **0.1.2 gives the new app the records by itself.** 0.1.1 was to be the last version, but copying
+    and pasting them was a nuisance. `java/rust/mines/Records.java` is a content provider that
+    answers only an app signed with the same key. The button on the Stats page stays, for phones
+    that don't let one app wake another.

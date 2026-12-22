@@ -1,0 +1,2 @@
+# Java that cargo-quad-apk compiles into the APK beside miniquad's.
+java_files = ["java/rust/mines/Records.java"]
