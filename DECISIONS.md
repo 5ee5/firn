@@ -296,3 +296,23 @@ came up.
     wins, themes and the days of the daily lake. Only the best time, the best 3BV a second, the
     gallery and the replay need an unassisted game. The mark stays with a game that's put by and
     carried on later.
+83. **A code is a kind, 26 bits of seed, the first cell and a check:** `FIRN-E-7K3Q-X2M9`. The
+    brief's example has six symbols, which leaves no room for a check once the first cell is in.
+    Eight, in two fours, catch every single wrong letter and every swap of two neighbours. Seeds
+    are cut to 26 bits to fit: 67 million boards of each kind, from any first cell. Custom codes
+    carry the size and mines too and run to thirteen. Expert codes say nothing about which way
+    up; both ways are the same board.
+84. **No I, L, O or U in a code,** but I and L are read as 1 and O as 0. Small letters, spaces
+    and hyphens don't matter, and `FIRN-` can be left off.
+85. **A board from a code counts like any other,** best times and all, as the daily lake
+    already does. The first cell is fixed and lit, since the same seed from elsewhere is another
+    board. After a custom one, New lake gives the same size again and the player's own custom
+    board stays as they set it.
+86. **A daily lake's code is for its day.** Today's starts the daily lake itself. An old one is
+    played as an Intermediate lake, so nobody can fill in a day they missed. One from the future
+    is turned down.
+87. **Boards begun before there were codes have none:** their seeds are too long. Only a game
+    left part way through under 0.1.0 can be one; its card says "No code".
+88. **The game has its own keys for typing a code on a phone.** miniquad's way of showing
+    Android's keyboard is patchy, and the game's own look the same on every phone and on the web.
+    miniquad has no clipboard on Android either, so `platform.rs` asks Android for it directly.

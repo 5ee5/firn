@@ -16,7 +16,7 @@ use macroquad::prelude::vec2;
 use crate::platform;
 
 pub use aim::action;
-pub use keyboard::{repeats, Keys};
+pub use keyboard::{repeats, Keys, Typed};
 
 /// What a tap was made with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +159,11 @@ impl Controls {
 
     pub fn keys(&self) -> Keys {
         self.keys
+    }
+
+    /// What was typed, for the one screen with something to type into. Asked every frame.
+    pub fn typed(&mut self, dt: f32) -> Typed {
+        self.keyboard.typed(dt)
     }
 
     pub fn pointer(&self) -> &Pointer {

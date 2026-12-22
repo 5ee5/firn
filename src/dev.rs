@@ -12,8 +12,9 @@
 //!   title screen.
 //! - `FIRN_HINT=1` asks for a hint after the last move.
 //! - `FIRN_LOSE=1` makes the last move a step onto thin ice.
-//! - `FIRN_MENU=custom` opens that screen at the start (also `themes`, `stats`,
+//! - `FIRN_MENU=custom` opens that screen at the start (also `code`, `themes`, `stats`,
 //!   `stats-hard`, `stats-daily`, `gallery`).
+//! - `FIRN_CODE=FIRN-E-7K3Q-X2M9` has that typed on the `code` screen.
 //! - `FIRN_THEME=3` shows the game in that theme, unlocked or not.
 
 use macroquad::prelude::get_screen_data;
@@ -69,6 +70,11 @@ impl Shot {
     /// `FIRN_MENU`: a screen to open at the start.
     pub fn menu() -> Option<String> {
         std::env::var("FIRN_MENU").ok()
+    }
+
+    /// `FIRN_CODE`: what to have typed on the code screen.
+    pub fn code() -> Option<String> {
+        std::env::var("FIRN_CODE").ok()
     }
 
     /// `FIRN_THEME`: a theme to show the game in.

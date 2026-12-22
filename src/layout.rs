@@ -41,6 +41,7 @@ pub enum TitleItem {
     HardIntermediate,
     HardExpert,
     Daily,
+    Code,
     Gallery,
     Themes,
     Stats,
@@ -90,6 +91,8 @@ impl StatsTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultItem {
     Again,
+    /// Copies the board's code.
+    Copy,
     /// Puts the card aside to look at the lake.
     Look,
     Title,
@@ -104,6 +107,19 @@ pub enum CustomItem {
     Play,
     Back,
 }
+
+/// The code screen's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeItem {
+    Key(char),
+    Erase,
+    Back,
+    Paste,
+    Play,
+}
+
+/// The code screen's keys, laid out as a phone's own are.
+const KEYS: [&str; 4] = ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -304,7 +320,7 @@ impl Layout {
                 &[Beginner, Intermediate],
                 &[Expert, Custom],
                 &[HardIntermediate, HardExpert],
-                &[Daily],
+                &[Daily, Code],
                 &[Gallery, Themes, Stats],
             ],
         )
@@ -348,20 +364,75 @@ impl Layout {
     }
 
     /// How many lines the results card has room for above its buttons.
-    pub const RESULT_LINES: usize = 6;
+    pub const RESULT_LINES: usize = 7;
 
     /// The room the results card has above its buttons, in units: the heading and the lines.
     const RESULTS_HEAD: f32 = 5.4 + Self::RESULT_LINES as f32 * 1.75;
 
     /// The results card.
     pub fn results_card(&self) -> Rect {
-        self.card(2.0, Self::RESULTS_HEAD).0
+        self.card(3.0, Self::RESULTS_HEAD).0
     }
 
     pub fn results_buttons(&self) -> Vec<(ResultItem, Rect)> {
         use ResultItem::*;
-        let (card, bh) = self.card(2.0, Self::RESULTS_HEAD);
-        self.rows_from_foot(card, bh, &[&[Again], &[Look, Title]])
+        let (card, bh) = self.card(3.0, Self::RESULTS_HEAD);
+        self.rows_from_foot(card, bh, &[&[Again], &[Copy, Look], &[Title]])
+    }
+
+    /// The code screen: the code above, with room for a line on what's wrong with it, and the
+    /// buttons at the foot. On a touch screen there are keys between them.
+    pub fn code_card(&self) -> Rect {
+        self.card(self.code_rows(), Self::CODE_HEAD).0
+    }
+
+    const CODE_HEAD: f32 = 9.6;
+
+    /// How many buttons high the code screen is, the keys' rows being a little lower.
+    fn code_rows(&self) -> f32 {
+        if self.mode.is_some() {
+            4.65
+        } else {
+            1.0
+        }
+    }
+
+    /// Where the code being typed shows.
+    pub fn code_field(&self) -> Rect {
+        let card = self.code_card();
+        let pad = self.unit * 1.4;
+        let y = self.heading_y(card) + self.unit * 1.4;
+        Rect::new(card.x + pad, y, card.w - 2.0 * pad, self.unit * 3.0)
+    }
+
+    pub fn code_buttons(&self) -> Vec<(CodeItem, Rect)> {
+        use CodeItem::*;
+        let (card, bh) = self.card(self.code_rows(), Self::CODE_HEAD);
+        let mut out = self.rows_from_foot(card, bh, &[&[Back, Paste, Play]]);
+        if self.mode.is_none() {
+            return out;
+        }
+        // The keys go nearly to the card's edges: a small phone needs all the width there is.
+        let (kh, gap) = (bh * 0.9, bh * 0.14);
+        let side = self.unit * 0.4;
+        let foot = out[0].1.y - bh * 0.3;
+        let step = (card.w - 2.0 * side + self.unit * 0.3) / 10.0;
+        let kw = step - self.unit * 0.3;
+        for (i, row) in KEYS.iter().enumerate() {
+            let y = foot - (KEYS.len() - i) as f32 * (kh + gap) + gap;
+            // The last row has the rubber at its end, as wide as two keys.
+            let last = i == KEYS.len() - 1;
+            let across = row.len() as f32 + if last { 2.0 } else { 0.0 };
+            let x0 = card.center().x - (across * step - (step - kw)) / 2.0;
+            for (k, c) in row.chars().enumerate() {
+                out.push((Key(c), Rect::new(x0 + k as f32 * step, y, kw, kh)));
+            }
+            if last {
+                let x = x0 + row.len() as f32 * step;
+                out.push((Erase, Rect::new(x, y, step + kw, kh)));
+            }
+        }
+        out
     }
 
     /// The custom screen's card.
@@ -614,6 +685,45 @@ mod tests {
             }
             check_card(&l, l.results_card(), &l.results_buttons());
             check_card(&l, l.custom_card(), &l.custom_buttons());
+            check_card(&l, l.code_card(), &l.code_buttons());
+        }
+    }
+
+    #[test]
+    fn the_code_screen_has_keys_for_a_finger_and_room_for_the_code() {
+        for l in layouts() {
+            let buttons = l.code_buttons();
+            let at = format!("{}x{}", l.width, l.height);
+            let field = l.code_field();
+            assert!(inside(l.code_card(), field), "{at}");
+            assert!(l.heading_y(l.code_card()) < field.y, "{at}");
+            // A line of type fits between the code and whatever is under it.
+            let next = buttons.iter().map(|b| b.1.y).fold(f32::MAX, f32::min);
+            assert!(next - field.bottom() > l.unit * 1.8, "{at}");
+            let keys: String = buttons
+                .iter()
+                .filter_map(|b| match b.0 {
+                    CodeItem::Key(c) => Some(c),
+                    _ => None,
+                })
+                .collect();
+            if l.mode.is_none() {
+                assert_eq!((keys.as_str(), buttons.len()), ("", 3), "{at}");
+                continue;
+            }
+            assert_eq!(keys.len(), 36);
+            assert!(('A'..='Z').chain('0'..='9').all(|c| keys.contains(c)));
+            for (item, r) in buttons {
+                // As big as the keys of a phone's own keyboard; the others as big as ever.
+                let (w, h) = match item {
+                    CodeItem::Key(_) | CodeItem::Erase => (0.6, 0.85),
+                    _ => (1.0, 1.0),
+                };
+                assert!(
+                    r.w >= l.tap * w && r.h >= l.tap * h * 0.99,
+                    "{at}: {item:?} {r:?}"
+                );
+            }
         }
     }
 

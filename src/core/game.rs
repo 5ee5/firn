@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 
+use super::code::short_seed;
 use super::difficulty::{Difficulty, Spec};
 use super::field::{neighbours, Field};
 use super::generate::generate;
@@ -124,20 +125,15 @@ pub struct Game {
     open: usize,
     /// The mines the losing sweep hit.
     hit: Vec<usize>,
-    /// The cell this board has to be begun at: the daily board's, so it's the same for everyone.
+    /// The cell this board has to be begun at: the daily board's and one's from a code, so
+    /// they're the same for everyone.
     start: Option<usize>,
     events: Vec<Event>,
 }
 
 impl Game {
     pub fn new(difficulty: Difficulty, spec: Spec, seed: u64) -> Self {
-        let start = (difficulty == Difficulty::Daily).then(|| {
-            // Off the edge, so the opening has room.
-            let mut rng = Rng::new(seed ^ START_SALT);
-            let x = 2 + rng.below(spec.width - 4);
-            let y = 2 + rng.below(spec.height - 4);
-            y * spec.width + x
-        });
+        let start = (difficulty == Difficulty::Daily).then(|| Self::daily_start(spec, seed));
         Self {
             difficulty,
             spec,
@@ -156,6 +152,21 @@ impl Game {
             start,
             events: Vec::new(),
         }
+    }
+
+    /// The first cell of a daily board.
+    pub fn daily_start(spec: Spec, seed: u64) -> usize {
+        // Off the edge, so the opening has room.
+        let mut rng = Rng::new(seed ^ START_SALT);
+        let x = 2 + rng.below(spec.width - 4);
+        let y = 2 + rng.below(spec.height - 4);
+        y * spec.width + x
+    }
+
+    /// The same board, to be begun at `cell` and nowhere else.
+    pub fn begin_at(mut self, cell: usize) -> Self {
+        self.start = Some(cell);
+        self
     }
 
     pub fn cell(&self, i: usize) -> Cell {
@@ -264,7 +275,7 @@ impl Game {
     pub fn next_seed(&self) -> u64 {
         match self.difficulty {
             Difficulty::Daily => self.seed,
-            _ => Rng::new(self.seed).next_u64(),
+            _ => short_seed(Rng::new(self.seed).next_u64()),
         }
     }
 

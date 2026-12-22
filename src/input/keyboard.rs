@@ -1,7 +1,7 @@
 //! The keyboard: shortcuts for the screens and settings, and a cursor to play without the
 //! mouse. Held arrow keys repeat.
 
-use macroquad::prelude::{is_key_down, is_key_pressed, KeyCode};
+use macroquad::prelude::{get_char_pressed, is_key_down, is_key_pressed, KeyCode};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Keys {
@@ -28,10 +28,24 @@ pub struct Keys {
     pub digit: Option<usize>,
     /// D: the daily board, from the title screen.
     pub daily: bool,
+    /// C: a board from its code, from the title screen; copies the code, from the results.
+    pub code: bool,
     /// G, T and S: the gallery, the themes and the stats, from the title screen.
     pub gallery: bool,
     pub themes: bool,
     pub stats: bool,
+}
+
+/// What was typed this frame, where there's something to type into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typed {
+    pub text: String,
+    /// Backspace, and again as it's held.
+    pub erase: i32,
+    /// Ctrl or Cmd and V.
+    pub paste: bool,
+    pub enter: bool,
+    pub leave: bool,
 }
 
 /// Seconds a direction key is held before it repeats, and between repeats.
@@ -42,6 +56,7 @@ const REPEAT_EVERY: f32 = 0.06;
 #[derive(Default)]
 pub struct Keyboard {
     held: [f32; 4],
+    erasing: f32,
 }
 
 const DIRECTIONS: [([KeyCode; 2], (i32, i32)); 4] = [
@@ -62,6 +77,35 @@ pub fn repeats(before: f32, dt: f32, just_pressed: bool) -> i32 {
 }
 
 impl Keyboard {
+    /// The keyboard as something to write with. Call it every frame, wanted or not, so that
+    /// what's typed on one screen doesn't turn up on the next.
+    pub fn typed(&mut self, dt: f32) -> Typed {
+        let command = [
+            KeyCode::LeftControl,
+            KeyCode::RightControl,
+            KeyCode::LeftSuper,
+            KeyCode::RightSuper,
+        ]
+        .into_iter()
+        .any(is_key_down);
+        let chars = std::iter::from_fn(get_char_pressed);
+        let text = chars.filter(|c| !command && !c.is_control()).collect();
+        let mut erase = 0;
+        if is_key_down(KeyCode::Backspace) {
+            erase = repeats(self.erasing, dt, is_key_pressed(KeyCode::Backspace));
+            self.erasing += dt;
+        } else {
+            self.erasing = 0.0;
+        }
+        Typed {
+            text,
+            erase,
+            paste: command && is_key_pressed(KeyCode::V),
+            enter: is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter),
+            leave: is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Back),
+        }
+    }
+
     pub fn poll(&mut self, dt: f32) -> Keys {
         let any = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
         let mut step = (0, 0);
@@ -105,6 +149,7 @@ impl Keyboard {
             zoom_fit: any(&[KeyCode::Key0, KeyCode::Kp0]),
             digit,
             daily: any(&[KeyCode::D]),
+            code: any(&[KeyCode::C]),
             gallery: any(&[KeyCode::G]),
             themes: any(&[KeyCode::T]),
             stats: any(&[KeyCode::S]),

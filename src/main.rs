@@ -20,10 +20,11 @@ use macroquad::miniquad::conf::{LinuxBackend, Platform};
 use macroquad::prelude::*;
 
 use crate::camera::{Camera, Zoom};
+use crate::core::code::{Code, Fault};
 use crate::core::game::Move;
-use crate::core::{daily, Action, Cell, Difficulty, Game, Phase};
+use crate::core::{code, daily, Action, Cell, Difficulty, Game, Phase};
 use crate::input::{Controls, Kind};
-use crate::layout::{Button, CustomItem, Layout, ResultItem, StatsTab, TitleItem};
+use crate::layout::{Button, CodeItem, CustomItem, Layout, ResultItem, StatsTab, TitleItem};
 use crate::progress::{Keeper, News, Replay};
 use crate::render::{Screen, View};
 use crate::save::Save;
@@ -63,9 +64,12 @@ fn now() -> u64 {
 fn time_seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
+        .map(|d| core::rng::Rng::new(d.as_nanos() as u64).next_u64())
         .unwrap_or(0x5eed)
 }
+
+/// How long "Copied" shows, in seconds.
+const COPIED_FOR: f32 = 2.0;
 
 /// A kept game being played back.
 struct Playback {
@@ -116,6 +120,11 @@ struct App {
     stats_tab: StatsTab,
     /// The seed for the next board, if one is waiting: the first board's, from `FIRN_SEED`.
     seed: Option<u64>,
+    /// The code typed on the code screen, and whether Play was pressed on a wrong one.
+    code: String,
+    refused: bool,
+    /// Seconds left of saying that the board's code was copied.
+    copied: f32,
     /// The day the daily board on screen is for.
     day: u64,
     /// A custom-screen button being held, and for how long, so it repeats.
@@ -150,6 +159,9 @@ impl App {
             title_time: 0.0,
             stats_tab: StatsTab::Lakes,
             seed: dev::Shot::seed(),
+            code: String::new(),
+            refused: false,
+            copied: 0.0,
             day: daily::day_of(now()),
             held: None,
             counted: false,
@@ -203,6 +215,7 @@ impl App {
         self.fresh = true;
         self.cursor = None;
         self.looking = false;
+        self.copied = 0.0;
         self.marking = false;
         self.counted = false;
         self.news = None;
@@ -238,9 +251,14 @@ impl App {
         self.day = daily::day_of(now());
         let seed = match difficulty {
             Difficulty::Daily => daily::seed(self.day),
-            _ => self.seed.take().unwrap_or_else(time_seed),
+            _ => code::short_seed(self.seed.take().unwrap_or_else(time_seed)),
         };
         self.show(Game::new(difficulty, spec, seed));
+        self.play_next(difficulty);
+    }
+
+    /// Makes `difficulty` the one Enter starts from the title.
+    fn play_next(&mut self, difficulty: Difficulty) {
         if self.save.difficulty != difficulty {
             self.save.difficulty = difficulty;
             self.store();
@@ -251,7 +269,64 @@ impl App {
     /// replays from its first seed.
     fn again(&mut self, tall: bool) {
         self.seed = Some(self.game.next_seed());
-        self.start(self.game.difficulty, tall);
+        let (difficulty, spec) = (self.game.difficulty, self.game.spec);
+        if difficulty == Difficulty::Custom && spec != self.save.custom {
+            // A custom board from a code: the next is the same size, and the player's own
+            // stays as they set it.
+            let seed = code::short_seed(self.game.next_seed());
+            self.seed = None;
+            self.show(Game::new(difficulty, spec, seed));
+            return;
+        }
+        self.start(difficulty, tall);
+    }
+
+    /// Changes what's typed on the code screen.
+    fn type_code(&mut self, text: &str) {
+        self.code = code::tidy(text);
+        self.refused = false;
+        self.audio.play(Sfx::Tick, 0.5);
+    }
+
+    /// The code typed, if it's one that can be played today.
+    fn read_code(&self, today: u64) -> Result<Code, Fault> {
+        let code = Code::read(&self.code)?;
+        if code.day.is_some_and(|d| d > today) {
+            return Err(Fault::Early);
+        }
+        Ok(code)
+    }
+
+    /// Begins the board the code typed is for, or says what's wrong with it.
+    fn play_code(&mut self, tall: bool) {
+        let today = daily::day_of(now());
+        match self.read_code(today) {
+            // Today's daily lake is just that, from a code or not.
+            Ok(code) if code.day == Some(today) => {
+                self.audio.play(Sfx::Button, 0.6);
+                self.start(Difficulty::Daily, tall);
+            }
+            Ok(code) => {
+                self.audio.play(Sfx::Button, 0.6);
+                self.day = today;
+                self.show(code.board(tall));
+            }
+            Err(_) => {
+                self.refused = true;
+                self.audio.play(Sfx::Refuse, 0.6);
+            }
+        }
+    }
+
+    /// Copies the code of the board on screen.
+    fn copy_code(&mut self) {
+        let copied = Code::of(&self.game).is_some_and(|c| platform::copy(&c.to_string()));
+        if copied {
+            self.copied = COPIED_FOR;
+            self.audio.play(Sfx::Button, 0.6);
+        } else {
+            self.audio.play(Sfx::Refuse, 0.6);
+        }
     }
 
     /// Plays back the best game of kind `d`, if one is kept.
@@ -415,6 +490,10 @@ async fn main() {
             }
             match dev::Shot::menu().as_deref() {
                 Some("custom") => app.screen = Screen::Custom,
+                Some("code") => {
+                    app.screen = Screen::Code;
+                    app.code = code::tidy(&dev::Shot::code().unwrap_or_default());
+                }
                 Some("themes") => app.screen = Screen::Themes,
                 Some(m) if m.starts_with("stats") => {
                     app.screen = Screen::Stats;
@@ -441,7 +520,13 @@ async fn main() {
             }
             app.store();
         }
-        let mut keys = controls.keys();
+        let typed = controls.typed(dt);
+        let mut keys = if app.screen == Screen::Code {
+            // Letters are letters here, not shortcuts.
+            input::Keys::default()
+        } else {
+            controls.keys()
+        };
         // Android's Back leaves from the title screen; elsewhere it does what Esc does.
         let back_out = app.screen == Screen::Title && keys.back && platform::leave();
         keys.pause |= keys.back;
@@ -481,6 +566,11 @@ async fn main() {
                         app.audio.play(Sfx::Button, 0.6);
                         app.start(d, l.tall);
                     }
+                    None if tapped(TitleItem::Code) || keys.code => {
+                        app.code.clear();
+                        app.refused = false;
+                        app.go(Screen::Code);
+                    }
                     None if tapped(TitleItem::Gallery) || keys.gallery => app.go(Screen::Gallery),
                     None if tapped(TitleItem::Themes) || keys.themes => app.go(Screen::Themes),
                     None if tapped(TitleItem::Stats) || keys.stats => app.go(Screen::Stats),
@@ -518,6 +608,32 @@ async fn main() {
                             app.adjust_custom(item);
                         }
                     }
+                }
+            }
+            Screen::Code => {
+                let tapped = l
+                    .code_buttons()
+                    .into_iter()
+                    .find(|&(_, r)| controls.tapped_in(r))
+                    .map(|b| b.0);
+                let erase = typed.erase.max(i32::from(tapped == Some(CodeItem::Erase)));
+                let mut text = app.code.clone() + &typed.text;
+                if let Some(CodeItem::Key(c)) = tapped {
+                    text.push(c);
+                }
+                for _ in 0..erase {
+                    text.pop();
+                }
+                if typed.paste || tapped == Some(CodeItem::Paste) {
+                    text = platform::paste().unwrap_or(text);
+                }
+                if text != app.code {
+                    app.type_code(&text);
+                }
+                if typed.leave || tapped == Some(CodeItem::Back) {
+                    app.go(Screen::Title);
+                } else if typed.enter || tapped == Some(CodeItem::Play) {
+                    app.play_code(l.tall);
                 }
             }
             Screen::Themes | Screen::Stats | Screen::Gallery => {
@@ -622,6 +738,7 @@ async fn main() {
             app.count();
         }
         app.fx.update(dt, app.game.mines_left());
+        app.copied = (app.copied - dt).max(0.0);
         for (wait, _) in &mut app.later {
             *wait -= dt;
         }
@@ -669,6 +786,10 @@ async fn main() {
             looking: app.looking,
             last: app.save.difficulty,
             custom: app.save.custom,
+            code: app.code.clone(),
+            read: app.read_code(today),
+            refused: app.refused,
+            copied: app.copied > 0.0,
             today: if app.screen == Screen::Play {
                 app.day
             } else {
@@ -761,6 +882,8 @@ fn play(app: &mut App, controls: &Controls, keys: &input::Keys, l: &Layout, cam:
                 app.again(l.tall);
             } else if keys.pause || tapped(ResultItem::Title) {
                 app.go(Screen::Title);
+            } else if shown && keys.code || tapped(ResultItem::Copy) {
+                app.copy_code();
             } else if tapped(ResultItem::Look) {
                 app.looking = true;
             }

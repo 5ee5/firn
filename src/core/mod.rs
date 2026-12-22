@@ -1,6 +1,7 @@
 //! Platform-independent game logic. Nothing in here touches macroquad, so it is unit-testable
 //! headless.
 
+pub mod code;
 pub mod daily;
 pub mod difficulty;
 pub mod field;

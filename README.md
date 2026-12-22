@@ -38,6 +38,11 @@ Ready-made builds for Android and Linux are on the
   [docs/GENERATION.md](docs/GENERATION.md).
 - **Every board comes from its seed.** The same seed and first cell give the same board, on
   any machine, upright or on its side.
+- **Board codes:** every board has a short code, like `FIRN-E-7K3Q-X2M9`, on its results card.
+  "Copy code" copies it; "Play a code" on the title screen takes one typed in or pasted, a
+  whole message with a code in it included. The board comes back mine for mine, waiting at the
+  same first cell, upright or on its side as suits the screen. A code with a typo in it is
+  turned down, and it says what's wrong.
 - **The daily lake:** one Intermediate board a day, the same for everyone, with its first cell
   marked so that it really is the same. Your best time for it is kept for the day. The day
   turns at midnight UTC.
@@ -83,7 +88,7 @@ Ready-made builds for Android and Linux are on the
     on screen, so it comes in a moment after the title does.
 - **Screens:**
   - a title screen that writes the name in swept ice, with the boards, the daily lake,
-    Gallery, Themes and Stats;
+    Play a code, Gallery, Themes and Stats;
   - **Gallery:** your six best cleared lakes, the hardest and fastest first, each kept as its
     mines and hung as a small picture in the theme it was cleared in, with its time, 3BV and
     date;
@@ -94,8 +99,8 @@ Ready-made builds for Android and Linux are on the
     back your best game of that kind move by move;
   - a pause screen that covers the lake, with Sound, Music, Motion, Vibrate and Question
     marks toggles;
-  - a results card with the time, the best time, 3BV, 3BV a second, the moves made and any
-    theme just unlocked, and "See the lake" to put the card aside.
+  - a results card with the time, the best time, 3BV, 3BV a second, the moves made, the board's
+    code and any theme just unlocked, and "See the lake" to put the card aside.
 - **3BV** is the fewest clicks a board can be cleared in with no marks; 3BV a second is how
   fast you cleared it by that measure, so times on easy and hard boards can be compared.
 - **Reduced motion** makes every change instant. It's on the pause screen (or V), and
@@ -221,6 +226,7 @@ the click back.
 | Esc or P | Pause, carry on; from the results or a page, back to the title; stop a replay |
 | H | Show me: a cell that's safe, and the numbers that prove it |
 | R | New lake |
+| C | On the title: play a code. On the results: copy the lake's code |
 | 1 to 6, D | On the title: Beginner, Intermediate, Expert, Custom, Hard Intermediate, Hard Expert, the daily lake |
 | G, T, S | On the title: Gallery, Themes, Stats |
 | 1 to 8 | On the Themes page: choose a theme |
@@ -319,6 +325,7 @@ Every push is checked by GitHub Actions (`.github/workflows/ci.yml`): `cargo fmt
   - `difficulty.rs`: the boards and the custom board's limits.
   - `solver.rs`: what can be known from the numbers showing, by basic and by hard rules.
   - `groups.rs`: the hard rules' reasoning over whole groups of numbers and the mines left.
+  - `code.rs`: board codes, written and read, with what's wrong with a bad one.
   - `hint.rs`: a safe cell to show, and the fewest numbers that prove it.
   - `generate.rs`: no-guess boards.
   - `game.rs`: the rules: sweeping, marking, chording, winning and losing, the moves made.

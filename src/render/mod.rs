@@ -14,6 +14,7 @@ mod screens;
 use macroquad::prelude::*;
 
 use crate::camera::Camera;
+use crate::core::code::{Code, Fault};
 use crate::core::{Difficulty, Game, Spec};
 use crate::fx::Fx;
 use crate::layout::{Layout, StatsTab};
@@ -89,6 +90,8 @@ pub fn raster(size: f32) -> (u16, f32) {
 pub enum Screen {
     Title,
     Custom,
+    /// Typing in a board's code.
+    Code,
     Themes,
     Stats,
     Gallery,
@@ -122,6 +125,14 @@ pub struct View {
     pub last: Difficulty,
     /// The custom board being set up.
     pub custom: Spec,
+    /// The code typed so far, as [`tidy`](crate::core::code::tidy) leaves it, and what it
+    /// comes to.
+    pub code: String,
+    pub read: Result<Code, Fault>,
+    /// Play was pressed on a code that isn't one.
+    pub refused: bool,
+    /// The board's code was just copied.
+    pub copied: bool,
     /// Today, in days since 1970 UTC, for the daily board's date.
     pub today: u64,
     /// Where the pointer is pressing, to show buttons pressed.
@@ -285,6 +296,7 @@ impl Renderer {
         match view.screen {
             Screen::Title => self.draw_title(l, view),
             Screen::Custom => self.draw_custom(l, view),
+            Screen::Code => self.draw_code(l, view),
             Screen::Themes => self.draw_themes(l, view, fx, keeper),
             Screen::Stats => self.draw_stats(l, view, keeper),
             Screen::Gallery => self.draw_gallery(l, view, keeper),

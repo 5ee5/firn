@@ -8,11 +8,12 @@ use super::{
     bank, format_time, format_time_exact, pal, slab, sprig, Face, Renderer, Type, View, Weight,
 };
 use crate::camera::Camera;
+use crate::core::code::{spaced, Code};
 use crate::core::daily::format_day;
 use crate::core::hint::Hint;
 use crate::core::{score, Difficulty, Game, Phase, Spec};
 use crate::fx::Fx;
-use crate::layout::{Button, CustomItem, Layout, ResultItem, TitleItem};
+use crate::layout::{Button, CodeItem, CustomItem, Layout, ResultItem, TitleItem};
 use crate::theme::alpha;
 
 /// Seconds after the end before the results card comes in: time to see what happened.
@@ -168,11 +169,17 @@ impl Renderer {
 
             let lines: &[&str] = if view.watching {
                 &[]
-            } else if game.start().is_some() {
+            } else if game.start().is_some() && game.difficulty == Difficulty::Daily {
                 &[
                     "Begin at the lit patch:",
                     "it's the same lake for",
                     "everyone today.",
+                ]
+            } else if game.start().is_some() {
+                &[
+                    "Begin at the lit patch:",
+                    "it's the lake the code",
+                    "was made on.",
                 ]
             } else if view.touch {
                 &[
@@ -386,8 +393,12 @@ impl Renderer {
                     self.button_two(r, "Custom", &describe(view.custom), face, 1.0, l, view)
                 }
                 (TitleItem::Daily, _) => {
-                    let sub = format!("{}, the same lake for everyone", format_day(view.today));
+                    let sub = format!("{}, one for everyone", format_day(view.today));
                     self.button_two(r, "Daily", &sub, face, 1.0, l, view)
+                }
+                (TitleItem::Code, _) => {
+                    let sub = "A lake someone sent you";
+                    self.button_two(r, "Play a code", sub, Face::Snow, 1.0, l, view)
                 }
                 (_, Some(d)) => {
                     let spec = d.spec(any, l.tall);
@@ -419,6 +430,7 @@ impl Renderer {
                 for line in [
                     "1 to 6  Choose a lake",
                     "D  Daily",
+                    "C  Play a code",
                     "G T S  Gallery, themes, stats",
                     "Enter  Play the lit one",
                     "M  Sound",
@@ -477,6 +489,68 @@ impl Renderer {
                 CustomItem::Back => {
                     let label = if view.touch { "Back" } else { "Back (Esc)" };
                     self.button(*r, label, Face::Snow, 1.0, l, view)
+                }
+            }
+        }
+    }
+
+    // ---------- a board from its code ----------
+
+    pub(super) fn draw_code(&self, l: &Layout, view: &View) {
+        let ty = Type::of(l);
+        let p = pal();
+        let card = l.code_card();
+        self.card(card, l);
+        self.heading(card, "Play a code", None, l);
+        // The code, on ice swept a little lighter, with a mark where the next letter goes.
+        let field = l.code_field();
+        slab(field, l.unit * 0.5, 0.0, p.ice_lit, p.ice_lit);
+        let text = spaced(&view.code);
+        let size = ty.large * 1.15;
+        let room = field.w - l.unit * 2.2;
+        let wide = self.measure(&text, size, Weight::Bold);
+        let size = size * (room / wide).min(1.0);
+        let wide = wide.min(room);
+        let base = field.center().y + size * 0.34;
+        let x = field.center().x - wide / 2.0;
+        let ink = if view.code.is_empty() {
+            alpha(p.frost, 0.7)
+        } else {
+            p.frost
+        };
+        self.text(&text, x, base, size, Weight::Bold, ink);
+        let line = l.unit * 0.14;
+        draw_rectangle(
+            x + wide + l.unit * 0.25,
+            base - size * 0.78,
+            line,
+            size * 0.95,
+            p.lamp,
+        );
+        // What it comes to so far. Only a mistake is lit: not being done isn't one.
+        let wrong = |f: crate::core::code::Fault| view.refused || !f.unfinished();
+        let (text, weight, ink) = match &view.read {
+            Ok(code) => (code.describe(), Weight::Bold, p.frost),
+            Err(f) if wrong(*f) => (f.message(), Weight::Bold, p.lamp),
+            Err(f) => (f.message(), Weight::Regular, alpha(p.frost, 0.85)),
+        };
+        let y = field.bottom() + ty.body * 1.35;
+        self.text_centered(&text, card.center().x, y, ty.body, field.w, weight, ink);
+        for (item, r) in l.code_buttons() {
+            match item {
+                CodeItem::Key(c) => {
+                    self.button(r, &c.to_string(), Face::Snow, 1.0, l, view);
+                }
+                CodeItem::Erase => self.button(r, "Erase", Face::Snow, 1.0, l, view),
+                CodeItem::Paste => self.button(r, "Paste", Face::Snow, 1.0, l, view),
+                CodeItem::Back => self.button(r, "Back", Face::Snow, 1.0, l, view),
+                CodeItem::Play => {
+                    let face = if view.read.is_ok() {
+                        Face::Main
+                    } else {
+                        Face::Bare
+                    };
+                    self.button(r, "Play", face, 1.0, l, view)
                 }
             }
         }
@@ -562,6 +636,10 @@ impl Renderer {
         if let Some(best) = best {
             rows.insert(1, ("Best", best));
         }
+        let code = Code::of(game);
+        if let Some(code) = &code {
+            rows.push(("Code", code.to_string()));
+        }
         if let Some(&theme) = news.and_then(|n| n.unlocked.first()) {
             let more = news.map_or(0, |n| n.unlocked.len() - 1);
             let name = crate::theme::THEMES[theme].name;
@@ -578,6 +656,10 @@ impl Renderer {
             let (label, face) = match (item, view.touch) {
                 (ResultItem::Again, true) => ("New lake", Face::Main),
                 (ResultItem::Again, false) => ("New lake (R)", Face::Main),
+                (ResultItem::Copy, _) if code.is_none() => ("No code", Face::Bare),
+                (ResultItem::Copy, _) if view.copied => ("Copied", Face::Snow),
+                (ResultItem::Copy, true) => ("Copy code", Face::Snow),
+                (ResultItem::Copy, false) => ("Copy code (C)", Face::Snow),
                 (ResultItem::Look, _) => ("See the lake", Face::Snow),
                 (ResultItem::Title, _) => ("Title", Face::Snow),
             };

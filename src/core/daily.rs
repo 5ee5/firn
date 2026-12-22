@@ -11,9 +11,32 @@ pub fn day_of(when: u64) -> u64 {
 /// Mixed into the day, so daily seeds aren't just small numbers someone might also type in.
 const SALT: u64 = 0xF1_24_DA_11_B0_A2_D5_0D;
 
+const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
+
 /// The seed for day `day`.
 pub fn seed(day: u64) -> u64 {
-    day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ SALT
+    day.wrapping_mul(MULTIPLIER) ^ SALT
+}
+
+/// Undoes the multiplication in [`seed`]: the odd multiplier's inverse, found by doubling the
+/// number of right bits (3, 6, 12, ... 96).
+const UNDO: u64 = {
+    let by: u64 = MULTIPLIER;
+    let mut inverse = by;
+    let mut i = 0;
+    while i < 5 {
+        inverse = inverse.wrapping_mul(2u64.wrapping_sub(by.wrapping_mul(inverse)));
+        i += 1;
+    }
+    inverse
+};
+
+/// The day `seed` is the daily lake's seed for. Every number is some day's, so it's only worth
+/// something if the day is a likely one.
+pub fn day_from_seed(seed: u64) -> Option<u64> {
+    let day = (seed ^ SALT).wrapping_mul(UNDO);
+    // A hundred thousand days is the year 2243.
+    (day < 100_000).then_some(day)
 }
 
 /// A day of the calendar from days since 1970, as `(year, month 1–12, day 1–31)`.
@@ -62,6 +85,10 @@ mod tests {
     fn every_day_has_its_own_seed() {
         let seeds: std::collections::HashSet<u64> = (20_000..24_000).map(seed).collect();
         assert_eq!(seeds.len(), 4000);
+        for day in 20_000..20_400 {
+            assert_eq!(day_from_seed(seed(day)), Some(day));
+        }
+        assert_eq!(day_from_seed(12_345), None);
     }
 
     #[test]

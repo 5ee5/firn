@@ -182,6 +182,31 @@ pub fn vibrate(b: crate::haptics::Buzz) {
     android::vibrate(effect, ms);
 }
 
+/// Puts `text` where other apps can paste it from. Returns whether that worked, as far as
+/// anyone can tell.
+#[cfg(not(target_os = "android"))]
+pub fn copy(text: &str) -> bool {
+    macroquad::miniquad::window::clipboard_set(text);
+    true
+}
+
+/// What another app copied, if it's text.
+#[cfg(not(target_os = "android"))]
+pub fn paste() -> Option<String> {
+    macroquad::miniquad::window::clipboard_get()
+}
+
+// miniquad has no clipboard on Android.
+#[cfg(target_os = "android")]
+pub fn copy(text: &str) -> bool {
+    android::copy(text)
+}
+
+#[cfg(target_os = "android")]
+pub fn paste() -> Option<String> {
+    android::paste()
+}
+
 /// Reduced motion before the player has chosen. On Android it follows
 /// the system's "Remove animations" setting; desktop starts with motion.
 #[cfg(not(target_os = "android"))]
@@ -196,13 +221,13 @@ pub fn reduced_motion_default() -> bool {
 
 /// Calls into the Java activity that miniquad starts, on the game thread, which
 /// `attach_jni_env` attaches to the VM. Most run once at startup or when leaving; `vibrate`
-/// runs during play, so it frees its local references as it goes.
+/// and the clipboard run during play, so they free their local references as they go.
 #[cfg(target_os = "android")]
 mod android {
     use std::path::PathBuf;
 
     use macroquad::miniquad::native::android::{attach_jni_env, ndk_sys, ACTIVITY};
-    use macroquad::miniquad::{call_object_method, get_utf_str};
+    use macroquad::miniquad::{call_object_method, call_void_method, get_utf_str};
 
     /// Clear a pending Java exception, so a failed call is just `None`.
     unsafe fn threw(env: *mut ndk_sys::JNIEnv) -> bool {
@@ -332,6 +357,119 @@ mod android {
     /// `getSystemService("vibrator").vibrate(effect)`, with `effect` the predefined
     /// `VibrationEffect` `id`, or a one-shot of `ms` where those don't exist (before API
     /// 29). Needs the VIBRATE permission, which the manifest asks for.
+    /// Does `work` with room for a few local references, all freed after it. A Java exception
+    /// on the way is cleared.
+    unsafe fn framed<T>(work: impl FnOnce(*mut ndk_sys::JNIEnv) -> Option<T>) -> Option<T> {
+        let env = attach_jni_env();
+        if (**env).PushLocalFrame.unwrap()(env, 16) != 0 {
+            threw(env);
+            return None;
+        }
+        let done = work(env);
+        threw(env);
+        (**env).PopLocalFrame.unwrap()(env, std::ptr::null_mut());
+        done
+    }
+
+    /// `getSystemService("clipboard")`: the `ClipboardManager`.
+    unsafe fn clipboard(env: *mut ndk_sys::JNIEnv) -> Option<ndk_sys::jobject> {
+        let name = (**env).NewStringUTF.unwrap()(env, c"clipboard".as_ptr());
+        let manager = call_object_method!(
+            env,
+            ACTIVITY,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            name
+        );
+        (!threw(env) && !manager.is_null()).then_some(manager)
+    }
+
+    /// `clipboard.setPrimaryClip(ClipData.newPlainText("Firn", text))`.
+    pub fn copy(text: &str) -> bool {
+        let Ok(text) = std::ffi::CString::new(text) else {
+            return false;
+        };
+        // SAFETY: as in `files_dir`; every reference made here is freed by `framed`.
+        let done = unsafe {
+            framed(|env| {
+                let manager = clipboard(env)?;
+                let class = (**env).FindClass.unwrap()(env, c"android/content/ClipData".as_ptr());
+                if threw(env) || class.is_null() {
+                    return None;
+                }
+                let make = (**env).GetStaticMethodID.unwrap()(
+                    env,
+                    class,
+                    c"newPlainText".as_ptr(),
+                    c"(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"
+                        .as_ptr(),
+                );
+                if threw(env) || make.is_null() {
+                    return None;
+                }
+                let label = (**env).NewStringUTF.unwrap()(env, c"Firn".as_ptr());
+                let text = (**env).NewStringUTF.unwrap()(env, text.as_ptr());
+                let clip = (**env).CallStaticObjectMethod.unwrap()(env, class, make, label, text);
+                if threw(env) || clip.is_null() {
+                    return None;
+                }
+                call_void_method!(
+                    env,
+                    manager,
+                    "setPrimaryClip",
+                    "(Landroid/content/ClipData;)V",
+                    clip
+                );
+                (!threw(env)).then_some(())
+            })
+        };
+        done.is_some()
+    }
+
+    /// `clipboard.getPrimaryClip().getItemAt(0).coerceToText(activity).toString()`.
+    pub fn paste() -> Option<String> {
+        // SAFETY: as in `copy`.
+        unsafe {
+            framed(|env| {
+                let manager = clipboard(env)?;
+                let clip = call_object_method!(
+                    env,
+                    manager,
+                    "getPrimaryClip",
+                    "()Landroid/content/ClipData;"
+                );
+                if threw(env) || clip.is_null() {
+                    return None;
+                }
+                let item = call_object_method!(
+                    env,
+                    clip,
+                    "getItemAt",
+                    "(I)Landroid/content/ClipData$Item;",
+                    0i32
+                );
+                if threw(env) || item.is_null() {
+                    return None;
+                }
+                let words = call_object_method!(
+                    env,
+                    item,
+                    "coerceToText",
+                    "(Landroid/content/Context;)Ljava/lang/CharSequence;",
+                    ACTIVITY
+                );
+                if threw(env) || words.is_null() {
+                    return None;
+                }
+                let text = call_object_method!(env, words, "toString", "()Ljava/lang/String;");
+                if threw(env) || text.is_null() {
+                    return None;
+                }
+                Some(get_utf_str!(env, text).to_string())
+            })
+        }
+    }
+
     pub fn vibrate(id: i32, ms: i64) {
         // SAFETY: as in `files_dir`. The local frame frees every reference made here,
         // since this thread never returns to Java to free them.
